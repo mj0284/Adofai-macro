@@ -1,0 +1,361 @@
+using System;
+using System.Collections.Generic;
+
+namespace TabeopMacro.Core
+{
+    // 손 타격 모델 (동시입력 시스템)
+    //  - 사람은 음마다 손가락을 고르지 않고 "손 묶음"으로 친다(지퍼 키뷰어 분석). 한 손의 한 번 움직임 = 타격 하나.
+    //  - 손마다 손속(기본 1120 BPM)이 있다 → 같은 손 타격 사이 최소 60/손속 초. 오른손·왼손 따로 정한다.
+    //  - 그보다 촘촘한 입력은 한 타격에 묶어 여러 키를 한 순간에 누른다(동시입력). 각 입력의 판정 오차는 E 이내.
+    //    양손이 번갈아 묶으면 E ≥ 손 간격/4 로 어떤 BPM이든 빈틈없이 덮인다 → 칠 수 있는 BPM에 상한이 없다.
+    //  - 묶음 크기가 손가락 수를 넘으면 엄지(12키), 손날(16키) 순서로 넓힌다. 그래도 모자라면
+    //    같은 키를 그 순간 안에서 다시 누른다(재입력, 사람 손으로는 불가능한 기계 속도).
+    //  - 느린 구간은 묶을 필요가 없어 Fingering이 고른 타법(1키·2키 교대·4키 롤 등)을 그대로 쓴다.
+    public static class Strikes
+    {
+        const double Eps = 1e-7;
+        const double MinRepress = 0.003;
+
+        public static void Schedule(List<Note> notes, Layout layout, FingerOptions o, Plan plan)
+        {
+            double[] H = { o.HandSecOf(0), o.HandSecOf(1) };
+            double E = o.EffectiveErrorSec;
+            bool[] has = { layout.ByPriority[0].Count > 0, layout.ByPriority[1].Count > 0 };
+            int main = has[o.MainHand] ? o.MainHand : 1 - o.MainHand;
+            double[] lastT = { double.NegativeInfinity, double.NegativeInfinity };
+            List<Strike> strikes = plan.Strikes;
+            Strike cur = null;
+
+            // 진짜 동타: 동타 묶음 첫 음이 앞 음과 동타 간격 이상 떨어져 있다 (초고속 연타가 잘린 묶음과 구분)
+            var realChord = new bool[notes.Count];
+            for (int i = 0, start = 0; i < notes.Count; i++)
+            {
+                if (notes[i].Chord < 0) continue;
+                if (i == 0 || notes[i - 1].Chord != notes[i].Chord) start = i;
+                realChord[i] = start == 0 || notes[start].Time - notes[start - 1].Time > o.ChordGapSec;
+            }
+
+            for (int i = 0; i < notes.Count; i++)
+            {
+                Note n = notes[i];
+                double t = n.Time;
+                int want = n.Hand >= 0 && has[n.Hand] ? n.Hand : main;
+                int other = 1 - want;
+
+                // 비트 패턴 짝: 정해진 손으로 두 음을 한 동작에 (동타)
+                if (n.Group >= 0)
+                {
+                    bool groupStart = i == 0 || notes[i - 1].Group != n.Group;
+                    if (!groupStart && cur != null && cur.Group == n.Group)
+                    {
+                        cur.Notes.Add(i);
+                        cur.Last = Math.Max(cur.Last, t);
+                        n.Strike = notes[cur.Notes[0]].Strike;
+                        continue;
+                    }
+                    if (groupStart && has[want])
+                    {
+                        int j = i;
+                        while (j + 1 < notes.Count && notes[j + 1].Group == n.Group) j++;
+                        double mid = (t + notes[j].Time) / 2, avail = lastT[want] + H[want];
+                        double T = Math.Max(mid, avail);
+                        double slack = Math.Max(0, E - (notes[j].Time - t) / 2);
+                        if (T - mid <= slack + Eps)
+                        {
+                            cur = Open(want, t, T, avail, i, notes, strikes, lastT);
+                            cur.Group = n.Group;
+                            cur.Exact = o.PairExact;
+                            continue;
+                        }
+                    }
+                    // 손속에 걸려 짝을 못 지키면 이 짝은 일반 처리로 돌린다
+                    for (int j = i; j < notes.Count && notes[j].Group == n.Group; j++) notes[j].Group = -1;
+                }
+
+                // 촘촘한 구간(양손이 번갈아도 제시간에 못 치는 간격)인지
+                bool dense = i > 0 && t - notes[i - 1].Time < (H[0] + H[1]) / 4 - 1e-6;
+                // 손속이 손마다 다르면 촘촘한 구간에서 타격을 허용 오차 안에서 가장 이르게 눌러 느린 손을 빨리 풀어 준다
+                bool early = dense && Math.Abs(H[0] - H[1]) > 1e-3;
+                double tj = 0, errJ = double.PositiveInfinity;
+                if (cur != null && cur.Group < 0) errJ = JoinError(cur, t, E, early, out tj);
+
+                // 동타는 같은 손 타격에 붙인다 (2~4동타는 한 손)
+                bool chordMate = cur != null && n.Chord >= 0 && notes[i - 1].Chord == n.Chord
+                    && notes[i - 1].Strike == strikes.Count - 1 && cur.Hand == want;
+                if (chordMate && errJ <= E + Eps)
+                {
+                    Join(cur, i, tj, notes, lastT);
+                    continue;
+                }
+
+                // 동타 시작: 그 손이 오차 안에서 동타 전체를 칠 수 있으면 반대 손이 비어 있어도 그 손에 담는다.
+                // 반대 손으로 첫 음만 가져가면 동타가 양손으로 갈라지고 다음 음을 칠 손이 없어진다.
+                // 쉬지 않고 이어지는 초고속 연타도 동타 묶음으로 잘리므로, 앞 음과 동타 간격 이상 떨어진 진짜 동타만
+                bool chordStart = n.Chord >= 0 && (i == 0 || (notes[i - 1].Chord != n.Chord && t - notes[i - 1].Time > o.ChordGapSec));
+                if (chordStart && has[want])
+                {
+                    int j = i;
+                    while (j + 1 < notes.Count && notes[j + 1].Chord == n.Chord && notes[j + 1].Hand == n.Hand) j++;
+                    double last = notes[j].Time, avail = lastT[want] + H[want];
+                    if (last - t <= 2 * E + Eps && Math.Max(avail, last - E) <= t + E + Eps)
+                    {
+                        cur = Open(want, t, Math.Max(t, avail), avail, i, notes, strikes, lastT);
+                        continue;
+                    }
+                }
+
+                double tw = has[want] ? Math.Max(t, lastT[want] + H[want]) : double.PositiveInfinity;
+                double to = has[other] ? Math.Max(t, lastT[other] + H[other]) : double.PositiveInfinity;
+
+                // 고르는 순서: 제시간에 칠 수 있는 손(타법이 고른 손 먼저) > 지금 타격에 붙이기(동시입력)
+                // > 늦게 치는 새 타격. 늦은 타격을 먼저 쓰면 그 손이 손속만큼 묶여서 다음 음을 놓친다.
+                // 촘촘한 구간에서는 지금 타격부터 채운다.
+                // 비어 있는 손이 한 음만 가져가면 그 손이 손속만큼 묶여서 뒤에서 빈틈이 생긴다(손속이 손마다 다를 때 특히).
+                int choice;
+                double best;
+                // (큰 동타를 양손으로 나눈 반대쪽 절반은 지금 타격에 붙이지 않는다: 6=3+3, 8=4+4)
+                bool splitHalf = realChord[i] && cur != null && n.Hand >= 0 && n.Hand != cur.Hand;
+                if (dense && !splitHalf && errJ <= E + Eps) { choice = 2; best = errJ; }
+                else if (tw - t <= Eps) { choice = 0; best = 0; }
+                else if (to - t <= Eps) { choice = 1; best = 0; }
+                else if (errJ <= E + Eps) { choice = 2; best = errJ; }
+                else if (tw - t <= to - t + Eps) { choice = 0; best = tw - t; }
+                else { choice = 1; best = to - t; }
+
+                if (best > E + Eps)
+                {
+                    // 제한을 지키면 판정 밖으로 나간다(한 손만 있는 배치 등). 정확한 시각에 덜 바쁜 손으로 친다.
+                    int h = !has[other] || (has[want] && lastT[want] <= lastT[other]) ? want : other;
+                    cur = Open(h, t, t, t, i, notes, strikes, lastT);
+                    cur.CapBroken = true;
+                    plan.CapBroken++;
+                    continue;
+                }
+
+                if (choice == 2) Join(cur, i, tj, notes, lastT);
+                else
+                {
+                    int h = choice == 0 ? want : other;
+                    double T = choice == 0 ? tw : to;
+                    cur = Open(h, t, T, lastT[h] + H[h], i, notes, strikes, lastT);
+                }
+            }
+        }
+
+        // 지금 타격에 t를 붙였을 때 가장 큰 판정 오차. 못 붙이면 무한대.
+        // 보통은 묶음 가운데에 누르고(오차 최소), 촘촘한 구간에서는 허용 오차 안에서 가장 이르게 눌러
+        // 그 손이 빨리 다시 쓸 수 있게 한다.
+        static double JoinError(Strike s, double t, double E, bool early, out double time)
+        {
+            time = s.Time;
+            double first = s.First, last = Math.Max(s.Last, t);
+            if (last - first > 2 * E + Eps) return double.PositiveInfinity;
+            double lo = Math.Max(s.MinTime, last - E), hi = first + E;
+            if (lo > hi + Eps) return double.PositiveInfinity;
+            time = early ? Math.Min(lo, hi) : Math.Min(Math.Max((first + last) / 2, lo), hi);
+            return Math.Max(Math.Abs(time - first), Math.Abs(last - time));
+        }
+
+        static void Join(Strike s, int i, double time, List<Note> notes, double[] lastT)
+        {
+            s.Notes.Add(i);
+            s.Last = Math.Max(s.Last, notes[i].Time);
+            s.Time = time;
+            lastT[s.Hand] = time;
+            notes[i].Strike = notes[s.Notes[0]].Strike;
+        }
+
+        static Strike Open(int hand, double t, double time, double minTime, int i, List<Note> notes, List<Strike> strikes, double[] lastT)
+        {
+            var s = new Strike { Hand = hand, First = t, Last = t, Time = time, MinTime = minTime };
+            s.Notes.Add(i);
+            notes[i].Strike = strikes.Count;
+            strikes.Add(s);
+            lastT[hand] = time;
+            return s;
+        }
+
+        // ---- 키 고르기 ----
+
+        public static void AssignKeys(List<Note> notes, Layout layout, FingerOptions o, Plan plan)
+        {
+            int n = layout.Count;
+            var lastDown = new double[n];
+            var heldUntil = new double[n];
+            for (int k = 0; k < n; k++) { lastDown[k] = double.NegativeInfinity; heldUntil[k] = double.NegativeInfinity; }
+
+            var order = new List<int>(plan.Strikes.Count);
+            for (int k = 0; k < plan.Strikes.Count; k++) order.Add(k);
+            order.Sort((a, b) =>
+            {
+                int c = plan.Strikes[a].Time.CompareTo(plan.Strikes[b].Time);
+                return c != 0 ? c : a.CompareTo(b);
+            });
+
+            foreach (int si in order)
+            {
+                Strike s = plan.Strikes[si];
+                double T = s.Time;
+                int h = s.Hand;
+                var members = new List<int>(s.Notes);
+                // 홀드는 마지막 재입력 회차에 둬서 끝까지 누르고 있게 한다
+                members.Sort((a, b) =>
+                {
+                    int c = notes[a].IsHold.CompareTo(notes[b].IsHold);
+                    if (c != 0) return c;
+                    c = notes[a].Time.CompareTo(notes[b].Time);
+                    return c != 0 ? c : a.CompareTo(b);
+                });
+
+                List<int> usable = Usable(layout.ByPriority[h], T, lastDown, heldUntil);
+                if (usable.Count == 0)
+                {
+                    // 그 손 키가 전부 홀드 중이면 반대 손에서 빌린다
+                    usable = Usable(layout.ByPriority[1 - h], T, lastDown, heldUntil);
+                    if (usable.Count == 0) usable = LeastBusy(layout, lastDown, heldUntil);
+                    plan.Repairs++;
+                }
+
+                List<int> keys = Choose(members, usable, layout, o, T, lastDown, notes);
+                int m = keys.Count;
+                s.Rounds = (members.Count + m - 1) / m;
+
+                for (int j = 0; j < members.Count; j++)
+                {
+                    Note note = notes[members[j]];
+                    note.Slot = keys[j % m];
+                    note.Round = j / m;
+                    Role r = layout.Roles[note.Slot];
+                    if (r == Role.Thumb1 || r == Role.Thumb2) s.UsesThumb = true;
+                    if (r == Role.Palm1 || r == Role.Palm2) s.UsesPalm = true;
+                    lastDown[note.Slot] = T;
+                    if (note.IsHold) heldUntil[note.Slot] = Math.Max(heldUntil[note.Slot], note.Release);
+                }
+
+                bool chord = members.Count > 1;
+                for (int j = 1; j < s.Notes.Count && chord; j++)
+                {
+                    int a = s.Notes[j - 1], b = s.Notes[j];
+                    if (notes[a].Chord < 0 || notes[a].Chord != notes[b].Chord) chord = false;
+                }
+                s.Chord = chord;
+                Label(s, notes, o);
+            }
+        }
+
+        static List<int> Usable(List<int> slots, double T, double[] lastDown, double[] heldUntil)
+        {
+            var r = new List<int>();
+            foreach (int k in slots)
+                if (heldUntil[k] + 0.001 <= T && T - lastDown[k] >= MinRepress) r.Add(k);
+            return r;
+        }
+
+        static List<int> LeastBusy(Layout layout, double[] lastDown, double[] heldUntil)
+        {
+            int best = 0;
+            for (int k = 1; k < layout.Count; k++)
+                if (Math.Max(heldUntil[k], lastDown[k]) < Math.Max(heldUntil[best], lastDown[best])) best = k;
+            return new List<int> { best };
+        }
+
+        // 묶음에 쓸 키를 고른다.
+        //  - 한 음짜리 타격은 Fingering이 고른 키(타법 순환)를 그대로 쓴다.
+        //  - 동타처럼 제안 키가 모두 이 손에 있고 서로 다르면 그 모양을 쓴다.
+        //  - 나머지(손 속도 때문에 묶인 동시입력)는 쉰 손가락 → 쉰 엄지 → 쉰 손날 → 덜 쉰 키 순.
+        //    엄지·손날은 손가락이 모자라거나 다시 칠 수 없을 때만 들어간다.
+        static List<int> Choose(List<int> members, List<int> usable, Layout layout, FingerOptions o, double T, double[] lastDown, List<Note> notes)
+        {
+            int k = members.Count;
+            var proposed = new List<int>();
+            foreach (int idx in members)
+            {
+                int p = notes[idx].Proposed;
+                if (p < 0 || !usable.Contains(p) || proposed.Contains(p)) { proposed = null; break; }
+                proposed.Add(p);
+            }
+            // 한 음인데 제안 키가 아직 덜 쉬었으면(같은 손가락 최소 간격 미만) 같은 손의 쉰 손가락으로 바꾼다
+            if (proposed != null && k == 1 && T - lastDown[proposed[0]] < o.RecoveryOf(layout.Roles[proposed[0]]))
+            {
+                foreach (int key in usable)
+                    if ((int)layout.Roles[key] < 4 && T - lastDown[key] >= o.RecoveryOf(layout.Roles[key])) { proposed = null; break; }
+            }
+            if (proposed != null && proposed.Count == k) return proposed;
+
+            // 두 음 동시입력: 검지+중지가 쉬었으면 그걸로, 아니면 빠른 동타 짝(중지+약지 / 검지+엄지) 중 더 쉰 쪽
+            if (k == 2 && usable.Count >= 2)
+            {
+                int hand = layout.Hand[usable[0]];
+                List<int> pair = PairShape(layout, hand, usable, T, lastDown, o);
+                if (pair != null) return pair;
+            }
+
+            var rested = new List<int>();
+            var tired = new List<int>();
+            foreach (int key in usable) (T - lastDown[key] >= o.RecoveryOf(layout.Roles[key]) ? rested : tired).Add(key);
+            rested.Sort((a, b) => ((int)layout.Roles[a]).CompareTo((int)layout.Roles[b]));
+            tired.Sort((a, b) =>
+            {
+                int c = lastDown[a].CompareTo(lastDown[b]);
+                return c != 0 ? c : ((int)layout.Roles[a]).CompareTo((int)layout.Roles[b]);
+            });
+
+            var keys = new List<int>();
+            foreach (int key in rested) if (keys.Count < k) keys.Add(key);
+            foreach (int key in tired) if (keys.Count < k) keys.Add(key);
+
+            // 누르는 순서: 롤 방식. 두 음 묶음은 검지부터.
+            int h = layout.Hand[keys[0]];
+            bool inOut = o.Style == RollStyle.InOut || (o.Style == RollStyle.Stair && h == 1) || (o.Style == RollStyle.ReverseStair && h == 0);
+            if (keys.Count == 2) inOut = true;
+            keys.Sort((a, b) =>
+            {
+                int c = Layout.SpatialRank(layout.Roles[a]).CompareTo(Layout.SpatialRank(layout.Roles[b]));
+                return inOut ? c : -c;
+            });
+            return keys;
+        }
+
+        static readonly Role[][] pairShapes =
+        {
+            new[] { Role.Middle, Role.Ring },
+            new[] { Role.Index, Role.Thumb1 },
+        };
+
+        // 겹친 동타 규칙: 그 손의 두 짝 중 더 오래 쉰 짝, 둘 다 쓸 수 있을 때만
+        static List<int> PairShape(Layout layout, int hand, List<int> usable, double T, double[] lastDown, FingerOptions o)
+        {
+            int ia = layout.SlotOf[hand, (int)Role.Index], ib = layout.SlotOf[hand, (int)Role.Middle];
+            if (ia >= 0 && ib >= 0 && usable.Contains(ia) && usable.Contains(ib)
+                && T - lastDown[ia] >= o.RecoveryOf(Role.Index) && T - lastDown[ib] >= o.RecoveryOf(Role.Middle))
+                return new List<int> { ia, ib };
+            List<int> best = null;
+            double bestRest = double.NegativeInfinity;
+            foreach (Role[] shape in pairShapes)
+            {
+                int a = layout.SlotOf[hand, (int)shape[0]], b = layout.SlotOf[hand, (int)shape[1]];
+                if (a < 0 || b < 0 || !usable.Contains(a) || !usable.Contains(b)) continue;
+                double rest = Math.Min(T - lastDown[a] - o.RecoveryOf(shape[0]), T - lastDown[b] - o.RecoveryOf(shape[1]));
+                if (rest > bestRest + 1e-9) { bestRest = rest; best = new List<int> { a, b }; }
+            }
+            return best;
+        }
+
+        static void Label(Strike s, List<Note> notes, FingerOptions o)
+        {
+            if (s.Group >= 0) return; // 비트 패턴 짝은 Patterns가 붙인 이름을 쓴다
+            int k = s.Notes.Count;
+            if (k == 1)
+            {
+                Note only = notes[s.Notes[0]];
+                if (s.CapBroken) only.Label += " (손 속도 초과)";
+                return;
+            }
+            string text = (s.Chord && s.Rounds == 1 ? "동타 " : "동시입력 ") + k;
+            if (s.UsesThumb) text += " +엄지";
+            if (s.UsesPalm) text += " +손날";
+            if (s.Rounds > 1) text += " ×" + s.Rounds + "회";
+            foreach (int idx in s.Notes) notes[idx].Label = notes[idx].IsHold ? "홀드 (" + text + ")" : text;
+        }
+    }
+}

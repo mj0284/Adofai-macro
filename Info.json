@@ -1,0 +1,9 @@
+{
+  "Id": "TabeopMacro",
+  "DisplayName": "Tabeop Macro (타법 매크로)",
+  "Author": "TabeopMacro",
+  "Version": "2.5.0",
+  "ManagerVersion": "0.22.14",
+  "AssemblyName": "TabeopMacro.dll",
+  "EntryMethod": "TabeopMacro.Main.Load"
+}

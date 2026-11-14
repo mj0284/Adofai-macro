@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+
+namespace TabeopMacro.Core
+{
+    // 타일 목록 → 실제 키 입력 목록.
+    // 미드스핀·홀드·다중탭 규칙은 newmouse11/ADOFAI-AutoPlay-Keyviewer- (MIT)의 TileClassifier가
+    // 디컴파일한 게임 코드에서 정리한 내용을 따른다.
+    //  - 0번 타일은 시작 위치라 입력이 없다.
+    //  - 미드스핀 M은 다음 타일과 시간이 같고, 키 한 번이 M과 다음 타일을 함께 처리한다(첫 착지에서 누른다).
+    //  - 홀드는 누른 채로 있다가 홀드 다음 타일 시간에 뗀다. 떼는 동작이 그 타일의 입력으로 세어진다.
+    //  - 다중탭은 같은 시간에 tapsNeeded번 누른다. 마지막 입력이 홀드를 잡는다.
+    public static class PressBuilder
+    {
+        public static List<Note> Build(TileData[] tiles, double pitch, bool multitapHitOnce)
+        {
+            if (tiles == null) throw new ArgumentNullException("tiles");
+            if (!(pitch > 0)) throw new ArgumentOutOfRangeException("pitch");
+
+            int n = tiles.Length;
+            var notes = new List<Note>(n);
+            int pendingNote = -1, pendingTile = -1;
+
+            // 곡 박자 위치: 1번 타일 = 0박. 타일 i에서 i+1로 가는 동안은 타일 i의 BPM으로 센다 (게임의 entryBeat와 같음)
+            var beat = new double[n];
+            for (int i = 0; i < n; i++) beat[i] = double.NaN;
+            if (n > 1) beat[1] = 0;
+            for (int i = 1; i + 1 < n; i++)
+                beat[i + 1] = tiles[i].Bpm > 0 ? beat[i] + (tiles[i + 1].EntryTime - tiles[i].EntryTime) * tiles[i].Bpm / 60.0 : double.NaN;
+
+            for (int i = 1; i < n; i++)
+            {
+                double time = tiles[i].EntryTime / pitch;
+
+                if (pendingNote >= 0 && i == pendingTile + 1)
+                {
+                    notes[pendingNote].Release = time;
+                    pendingNote = -1;
+                }
+
+                int count = pendingNote >= 0 && pendingTile == i ? 0 : PressCount(tiles, i, multitapHitOnce);
+                if (count == 0) continue;
+
+                int holdTile = HoldStartedBy(tiles, i);
+                for (int t = 0; t < count; t++) notes.Add(new Note { Time = time, Tile = i, Beat = beat[i] });
+
+                if (holdTile >= 0)
+                {
+                    pendingNote = notes.Count - 1;
+                    pendingTile = holdTile;
+                }
+            }
+
+            // 마지막 타일이 홀드면 뗄 타일이 없다. 조금 뒤에 뗀다.
+            if (pendingNote >= 0) notes[pendingNote].Release = notes[pendingNote].Time + 0.2;
+            return notes;
+        }
+
+        static int PressCount(TileData[] tiles, int i, bool hitOnce)
+        {
+            TileData tile = tiles[i], prev = tiles[i - 1];
+            if (tile.Auto || (prev.Auto && prev.HoldLength > -1)) return 0;
+
+            int taps = hitOnce ? 1 : Math.Max(1, tile.TapsNeeded);
+            if (FollowsHold(tiles, i))
+            {
+                if (tile.HoldLength > -1) return taps;
+                // 바로 앞이 홀드면 떼기가 첫 탭으로 세어진다. 미드스핀을 거쳤으면 입력이 필요 없다.
+                return prev.HoldLength > -1 ? taps - 1 : 0;
+            }
+            return !prev.MidSpin || i == 1 ? taps : 0;
+        }
+
+        static bool FollowsHold(TileData[] tiles, int i)
+        {
+            int q = i - 1;
+            while (q > 0 && tiles[q].MidSpin && tiles[q].HoldLength <= -1) q--;
+            return tiles[q].HoldLength > -1;
+        }
+
+        static int HoldStartedBy(TileData[] tiles, int i)
+        {
+            int h = i;
+            while (tiles[h].MidSpin && tiles[h].HoldLength <= -1 && h + 1 < tiles.Length) h++;
+            return tiles[h].HoldLength > -1 && !tiles[h].Auto ? h : -1;
+        }
+    }
+}

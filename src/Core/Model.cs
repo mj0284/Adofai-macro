@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+
+namespace TabeopMacro.Core
+{
+    // 게임의 scrFloor에서 값만 복사해 온 것. 메인 스레드 밖에서도 안전하게 쓸 수 있다.
+    public struct TileData
+    {
+        public double EntryTime;   // 곡 시간(초). 실제 시간은 EntryTime / pitch
+        public bool MidSpin;
+        public int HoldLength;     // -1이면 홀드 아님
+        public int TapsNeeded;     // 다중탭 횟수 (없으면 1)
+        public bool Auto;          // 자동 타일
+        public double Bpm;         // 이 타일에서 출발할 때의 곡 BPM (기본 BPM × 타일 속도). 모르면 0
+    }
+
+    // 실제로 키를 한 번 눌러야 하는 입력
+    public sealed class Note
+    {
+        public double Time;          // 타일 시각(실제 초)
+        public double Press;         // 실제로 누르는 시각. 동시입력으로 묶이면 Time과 다를 수 있다
+        public double Release = -1;  // 홀드면 떼는 시간(초), 아니면 -1
+        public int Tile;             // 이 입력이 속한 타일 번호
+        public int Slot = -1;        // 최종 키 슬롯
+        public int Proposed = -1;    // 타법 규칙이 고른 키 (손 속도 제한 전)
+        public int Hand = -1;        // 타법 규칙이 고른 손
+        public int Chord = -1;       // 동타 묶음 번호
+        public int Strike = -1;      // 손 타격 번호
+        public int Round;            // 같은 타격 안에서 몇 번째 재입력인지
+        public double Beat = double.NaN; // 곡 박자 위치 (타일 entryBeat). 모르면 NaN
+        public int Group = -1;       // 비트 패턴이 정한 짝(동타) 번호
+        public int Tier;             // 이 입력이 속한 구간의 키 수 (1·2·4·6·8·10 / 비트 패턴 6·8·12·16)
+        public int Section = -1;     // 구간 번호 (같은 구간끼리만 손 묶음을 만든다)
+        public int Sync = -1;        // 떼는 시각을 맞춘 손 묶음 번호 (4·6·8키 구간 레인 정렬). 없으면 -1
+        public string Label = "";    // 오버레이에 보여 줄 타법 이름
+        public bool IsHold { get { return Release >= 0; } }
+    }
+
+    // 한 손이 한 순간에 누르는 키 묶음 (동시입력)
+    public sealed class Strike
+    {
+        public int Hand;
+        public double Time;       // 누르는 순간
+        public double First, Last;
+        public double MinTime;    // 같은 손의 앞 타격 + 손 간격
+        public readonly List<int> Notes = new List<int>();
+        public bool Chord;        // 동타로만 이루어짐
+        public bool CapBroken;    // 손 속도 제한을 지킬 수 없어 정확한 시각을 택함
+        public int Group = -1;    // 비트 패턴 짝이면 그 번호
+        public bool Exact;        // 짝을 각 타일 시각 그대로 누름 (키 모양만 동타)
+        public int Rounds = 1;
+        public bool UsesThumb, UsesPalm;
+    }
+
+    // 스레드가 그대로 재생할 키 이벤트
+    public struct KeyEvent
+    {
+        public double Time;  // 실제 시간(초)
+        public int Slot;
+        public bool Down;
+        public int Note;     // Notes 인덱스
+    }
+
+    public sealed class Plan
+    {
+        public List<Note> Notes = new List<Note>();
+        public List<Strike> Strikes = new List<Strike>();
+        public KeyEvent[] Events = new KeyEvent[0];
+        public int Holds, Chords, MaxTier, Repairs;
+        public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
+        public double MaxErrorMs;
+        public int PatternPairs, Escalated, SyncedGroups;
+        public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
+        public string Summary = "";
+    }
+
+    public enum RollStyle { InOut = 0, OutIn = 1, Stair = 2, ReverseStair = 3 }
+
+    public sealed class FingerOptions
+    {
+        public RollStyle Style = RollStyle.InOut;
+        public int MainHand = 1;          // 0 왼손, 1 오른손
+        public bool FourKeyBase = false;  // false 2키기반, true 4키기반
+        public double FingerSec = 0.130;  // 한 손가락이 다시 칠 수 있는 최소 간격
+        public double ChordGapSec = 0.012;
+        public double ChordSpanSec = 0.035;
+        public double TapSec = 0.060;     // 키를 누르고 있는 시간
+        public double OffsetSec = 0;      // + 면 늦게
+        public double LeftBpm = 1120;     // 왼손 손속: 한 손이 누를 수 있는 최대 빠르기 (동작/분)
+        public double RightBpm = 1120;    // 오른손 손속
+        public double SimulErrorSec = 0.015; // 동시입력으로 묶을 때 허용하는 판정 오차
+        public bool HumanFingers = true;  // 사람 손가락 모델 (손가락마다 회복·누름 시간이 다름)
+        public bool BeatPatterns = true;  // 24·32·48·64비트 짝 타법
+        public bool PairExact = false;    // 짝을 각 타일 시각 그대로 (끄면 한 순간에 동타)
+        public bool SyncRelease = true;   // 4·6·8키 구간: 손마다 키를 다른 시각에 눌러도 같은 시각에 뗀다 (키뷰어 레인 정렬)
+
+        // 손 h(0 왼손, 1 오른손)의 두 동작 사이 최소 간격
+        public double HandSecOf(int h)
+        {
+            double bpm = h == 0 ? LeftBpm : RightBpm;
+            return 60.0 / (bpm > 1 ? bpm : 1);
+        }
+
+        // 두 손 중 느린 쪽 (빈틈없이 덮는 데 필요한 오차 계산용)
+        public double HandSec { get { return Math.Max(HandSecOf(0), HandSecOf(1)); } }
+
+        // ---- 사람 손가락 모델 ----
+        // 회복: 같은 손가락이 다시 누를 수 있는 간격 배수. 약지·소지는 독립성이 낮고, 엄지는 옆으로 움직여야 하고,
+        //       손날은 손목을 써야 해서 느리다.
+        // 누름: 키를 누르고 있는 시간 배수. 힘이 약하거나 큰 부위일수록 늦게 뗀다.
+        static readonly double[] recovery = { 1.0, 1.0, 1.15, 1.3, 1.2, 1.2, 1.6, 1.6 };
+        static readonly double[] hold = { 0.9, 1.0, 1.05, 1.1, 1.2, 1.2, 1.4, 1.4 };
+
+        public double RecoveryOf(Role r) { return FingerSec * (HumanFingers ? recovery[(int)r] : 1.0); }
+        public double HoldOf(Role r) { return TapSec * (HumanFingers ? hold[(int)r] : 1.0); }
+
+        // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다
+        public double EffectiveErrorSec
+        {
+            get { double need = HandSec / 4 + 0.0005; return SimulErrorSec > need ? SimulErrorSec : need; }
+        }
+
+        // 키 수 k를 쓰는 최소 입력 간격 = FingerSec × 계수.
+        // 계수는 지퍼 키뷰어 분석표(ADOFAI-AutoPlay-Keyviewer- README)에서 역산:
+        //  2키기반: 1키 ≥1.4W, 2키 ≥0.68W, 4키 ≥0.28W / 4키기반: 1키 ≥2W, 2키 ≥W, 4키 ≥W/2
+        static readonly int[] tierKeys = { 1, 2, 4, 6, 8 };
+        static readonly double[] coef2 = { 1.4, 0.68, 0.28, 0.19, 0.14 };
+        static readonly double[] coef4 = { 2.0, 1.0, 0.5, 0.33, 0.25 };
+
+        public double MinGapFor(int tier)
+        {
+            double[] c = FourKeyBase ? coef4 : coef2;
+            for (int i = 0; i < tierKeys.Length; i++) if (tierKeys[i] == tier) return FingerSec * c[i];
+            return 0;
+        }
+
+        // 간격 gap에 필요한 키 수 (1, 2, 4, 6, 8, 10=8+엄지)
+        public int TierForGap(double gap)
+        {
+            foreach (int k in tierKeys) if (gap >= MinGapFor(k)) return k;
+            return 10;
+        }
+
+        // 이 간격 이상 쉬면 구간을 끊고 1키로 친다
+        public double SplitSec { get { return MinGapFor(1); } }
+    }
+}

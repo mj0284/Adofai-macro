@@ -1,0 +1,8 @@
+build/
+bin/
+obj/
+stubs/*.dll
+tests/*.exe
+tools/*.exe
+tools/*.csv
+tools/*.png

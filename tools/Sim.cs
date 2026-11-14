@@ -1,0 +1,47 @@
+// 맵 시뮬레이션: python parse.py level.adofai tiles.csv  →  Sim tiles.csv events.csv [시작타일 끝타일]
+// 매크로 계획기(src/Core)를 그 맵에 돌려 요약·구간·오차를 찍고, 시작~끝 타일의 입력을 한 줄씩 보여 준다.
+using System; using System.IO; using System.Linq; using System.Collections.Generic; using System.Globalization; using TabeopMacro.Core;
+static class Sim { static void Main(string[] a) {
+  Console.OutputEncoding = System.Text.Encoding.UTF8;
+  var ci = CultureInfo.InvariantCulture;
+  var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci) }).ToArray();
+  string err; var L = Layout.Parse("Tab 1 2 E", "P = Backspace \\", "Space C", ", .", "A Z", "Enter Delete", 16, out err);
+  var o = new FingerOptions { PairExact = Environment.GetEnvironmentVariable("EXACT") == "1" };
+  var sw = System.Diagnostics.Stopwatch.StartNew();
+  var p = Planner.Build(tiles, 1.0, false, L, o);
+  Console.WriteLine("계획 " + sw.ElapsedMilliseconds + "ms: " + p.Summary);
+  var n = p.Notes;
+  // 키 수 분포
+  Console.WriteLine("구간 키 수별 입력: " + string.Join(", ", n.GroupBy(x => x.Tier).OrderBy(g => g.Key).Select(g => g.Key + "키 " + g.Count())));
+  // 가장 빠른 간격
+  var gaps = Enumerable.Range(1, n.Count - 1).Select(i => n[i].Time - n[i - 1].Time).Where(g => g > 1e-6).ToList();
+  Console.WriteLine("가장 짧은 입력 간격 " + (gaps.Min() * 1000).ToString("F2") + "ms (= " + (60 / gaps.Min()).ToString("F0") + " BPM), 동시(0ms) 입력 " + Enumerable.Range(1, n.Count - 1).Count(i => n[i].Time - n[i - 1].Time <= 1e-6));
+  // 손별 최소 타격 간격
+  for (int h = 0; h < 2; h++) { var ts = p.Strikes.Where(s => s.Hand == h).Select(s => s.Time).OrderBy(x => x).ToList(); double m = Enumerable.Range(1, ts.Count - 1).Min(i => ts[i] - ts[i - 1]); Console.WriteLine((h == 0 ? "왼손" : "오른손") + " 타격 " + ts.Count + "번, 최소 간격 " + (m * 1000).ToString("F1") + "ms (= " + (60 / m).ToString("F0") + " BPM)"); }
+  // 판정 오차 분포
+  var errs = n.Select(x => Math.Abs(x.Press - x.Time) * 1000).ToList();
+  foreach (var x in n.Where(x => Math.Abs(x.Press - x.Time) * 1000 > 16.67).Take(3)) Console.WriteLine("  큰 오차: " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + x.Label + " " + ((x.Press - x.Time) * 1000).ToString("F1") + "ms");
+  Console.WriteLine("오차: 0ms " + errs.Count(e => e < 0.01) + ", ≤5ms " + errs.Count(e => e >= 0.01 && e <= 5) + ", ≤16.7ms(XP) " + errs.Count(e => e > 5 && e <= 16.67) + ", 그 이상 " + errs.Count(e => e > 16.67));
+  // 구간 타임라인 (같은 Tier 연속 묶음, 0.5초 이상)
+  Console.WriteLine("구간 (0.5초 이상):");
+  int st = 0;
+  for (int i = 1; i <= n.Count; i++) {
+    if (i == n.Count || n[i].Tier != n[st].Tier) {
+      double d = n[i - 1].Time - n[st].Time;
+      if (d >= 0.5 && n[st].Tier >= 4) {
+        var lab = n.Skip(st).Take(i - st).GroupBy(x => x.Label.Split('·')[0].Trim()).OrderByDescending(g => g.Count()).First().Key;
+        double gg = d / Math.Max(1, i - st - 1);
+        Console.WriteLine("  " + TimeSpan.FromSeconds(n[st].Time).ToString(@"m\:ss\.f") + "~" + TimeSpan.FromSeconds(n[i - 1].Time).ToString(@"m\:ss\.f") + "  " + n[st].Tier + "키  " + (i - st) + "타  평균 " + (60 / gg).ToString("F0") + " BPM  [" + lab + "]");
+      }
+      st = i;
+    }
+  }
+  if (a.Length > 3) { int t0 = int.Parse(a[2]), t1 = int.Parse(a[3]);
+    for (int i = 0; i < n.Count; i++) { var x = n[i]; if (x.Tile < t0 || x.Tile > t1) continue;
+      double gap = i > 0 ? (x.Time - n[i-1].Time) * 1000 : 0;
+      Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + "  " + x.Label); } }
+  using (var f = new StreamWriter(a[1])) {
+    f.WriteLine(string.Join("|", L.Label) + ";" + string.Join("|", Enumerable.Range(0, L.Count).Select(i => L.Hand[i])));
+    foreach (var e in p.Events) f.WriteLine(e.Time.ToString("R", ci) + "," + e.Slot + "," + (e.Down ? 1 : 0) + "," + e.Note + "," + n[e.Note].Tier + "," + n[e.Note].Sync);
+  }
+}}
