@@ -12,6 +12,7 @@ namespace TabeopMacro.Core
         public int TapsNeeded;     // 다중탭 횟수 (없으면 1)
         public bool Auto;          // 자동 타일
         public double Bpm;         // 이 타일에서 출발할 때의 곡 BPM (기본 BPM × 타일 속도). 모르면 0
+        public double SongBpm;     // 레벨의 기본 BPM (음악 박자). 있으면 타일 BPM을 2배·절반으로 이 근처에 맞춰 박자를 센다. 모르면 0
     }
 
     // 실제로 키를 한 번 눌러야 하는 입력
@@ -32,6 +33,9 @@ namespace TabeopMacro.Core
         public int Tier;             // 이 입력이 속한 구간의 키 수 (1·2·4·6·8·10 / 비트 패턴 6·8·12·16)
         public int Section = -1;     // 구간 번호 (같은 구간끼리만 손 묶음을 만든다)
         public int Sync = -1;        // 떼는 시각을 맞춘 손 묶음 번호 (4·6·8키 구간 레인 정렬). 없으면 -1
+        public int RollId = -1;      // 빠른 동타+1키 롤 번호 (한 손이 약지+중지 동타 → 검지 1키). 없으면 -1
+        public bool RollTail;        // 롤의 마지막 1키 (동타를 친 손이 그대로 친다)
+        public bool Burst;           // 일직선 질주 묶음의 음 (사용자 규칙 2.9: 묶음 크기·빠르기로 키 수, 손마다 밖→안, 레인 정렬)
         public string Label = "";    // 오버레이에 보여 줄 타법 이름
         public bool IsHold { get { return Release >= 0; } }
     }
@@ -46,6 +50,7 @@ namespace TabeopMacro.Core
         public readonly List<int> Notes = new List<int>();
         public bool Chord;        // 동타로만 이루어짐
         public bool CapBroken;    // 손 속도 제한을 지킬 수 없어 정확한 시각을 택함
+        public bool RollTail;     // 동타+1키 롤의 1키: 앞 동타와 한 동작이라 손속 제한을 받지 않는다
         public int Group = -1;    // 비트 패턴 짝이면 그 번호
         public bool Exact;        // 짝을 각 타일 시각 그대로 누름 (키 모양만 동타)
         public int Rounds = 1;
@@ -69,19 +74,43 @@ namespace TabeopMacro.Core
         public int Holds, Chords, MaxTier, Repairs;
         public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
         public double MaxErrorMs;
-        public int PatternPairs, Escalated, SyncedGroups;
+        public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
         public string Summary = "";
+        public bool Cycle;   // 순환 방식으로 만든 계획
+        public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
     }
 
     public enum RollStyle { InOut = 0, OutIn = 1, Stair = 2, ReverseStair = 3 }
 
+    // 입력 방식: 타법(사람 타법 규칙 + 손속 + 동시입력) / 순환(타일마다 키 하나를 타일 시각 그대로, 빠르기에 따라 2·4·8·16키)
+    public enum InputMode { Tabeop = 0, Cycle = 1 }
+
     public sealed class FingerOptions
     {
+        public InputMode Mode = InputMode.Tabeop;
+        // 순환 방식: 입력 간격의 BPM이 이 값 이상이면 4 / 8 / 16키를 돌려 쓴다 (그 아래는 2키)
+        public double Cycle4Bpm = 2000, Cycle8Bpm = 4000, Cycle16Bpm = 8000;
+        // 같은 키를 다시 누를 수 있는 최소 간격 (누름→누름). 0이면 제한 없음(재입력을 2ms 안에 나눔).
+        // 채터 방지 모드(KeyboardChatterBlocker)가 있으면 그 임계값 + 1ms를 넣는다.
+        public double RepressSec = 0;
+        // 한 순간에 같이 누르는 동타: 앞 음과 이 간격 이하로 붙은 음만 (눈으로 구분이 안 되는 초고속 동타, 예: Phantigma 5·6·10동타).
+        // 그 밖의 음은 손 동작으로 묶였어도 각자 자기 타일 시각에 누른다 (사용자 규칙, 2.8.1)
+        public double SimulGapSec = 0.005;
         public RollStyle Style = RollStyle.InOut;
         public int MainHand = 1;          // 0 왼손, 1 오른손
         public bool FourKeyBase = false;  // false 2키기반, true 4키기반
-        public double FingerSec = 0.130;  // 한 손가락이 다시 칠 수 있는 최소 간격
+        // 한 손가락 최소 간격 (사용자 규칙 2.9.1: 손속에 비례).
+        // FingerRatio > 0 이면 손 h의 간격 = 그 손 간격(60/손속) × FingerRatio. 구간 판정처럼 손을 모를 때는 느린 손 기준.
+        // FingerRatio = 0 이면 FingerSec에 넣은 값을 그대로 쓴다 (테스트·예전 방식).
+        public double FingerRatio = 0;
+        double fingerSec = 0.130;
+        public double FingerSec
+        {
+            get { return FingerRatio > 0 ? HandSec * FingerRatio : fingerSec; }
+            set { fingerSec = value; }
+        }
+        public double FingerSecOf(int h) { return FingerRatio > 0 ? HandSecOf(h) * FingerRatio : fingerSec; }
         public double ChordGapSec = 0.012;
         public double ChordSpanSec = 0.035;
         public double TapSec = 0.060;     // 키를 누르고 있는 시간
@@ -112,6 +141,8 @@ namespace TabeopMacro.Core
         static readonly double[] hold = { 0.9, 1.0, 1.05, 1.1, 1.2, 1.2, 1.4, 1.4 };
 
         public double RecoveryOf(Role r) { return FingerSec * (HumanFingers ? recovery[(int)r] : 1.0); }
+        // 손 h의 그 손가락 회복 (손속에 비례)
+        public double RecoveryOf(Role r, int h) { return FingerSecOf(h) * (HumanFingers ? recovery[(int)r] : 1.0); }
         public double HoldOf(Role r) { return TapSec * (HumanFingers ? hold[(int)r] : 1.0); }
 
         // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다

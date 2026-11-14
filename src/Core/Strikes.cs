@@ -6,7 +6,8 @@ namespace TabeopMacro.Core
     // 손 타격 모델 (동시입력 시스템)
     //  - 사람은 음마다 손가락을 고르지 않고 "손 묶음"으로 친다(지퍼 키뷰어 분석). 한 손의 한 번 움직임 = 타격 하나.
     //  - 손마다 손속(기본 1120 BPM)이 있다 → 같은 손 타격 사이 최소 60/손속 초. 오른손·왼손 따로 정한다.
-    //  - 그보다 촘촘한 입력은 한 타격에 묶어 여러 키를 한 순간에 누른다(동시입력). 각 입력의 판정 오차는 E 이내.
+    //  - 그보다 촘촘한 입력은 한 타격(한 손 동작)에 묶는다. 묶음의 폭은 E 이내.
+    //    누르는 시각은 Planner가 정한다: 앞 음과 SimulGapSec 이하로 붙은 초고속 동타만 한 순간에 같이, 나머지는 각자 타일 시각 (2.8.1).
     //    양손이 번갈아 묶으면 E ≥ 손 간격/4 로 어떤 BPM이든 빈틈없이 덮인다 → 칠 수 있는 BPM에 상한이 없다.
     //  - 묶음 크기가 손가락 수를 넘으면 엄지(12키), 손날(16키) 순서로 넓힌다. 그래도 모자라면
     //    같은 키를 그 순간 안에서 다시 누른다(재입력, 사람 손으로는 불가능한 기계 속도).
@@ -57,7 +58,8 @@ namespace TabeopMacro.Core
                     {
                         int j = i;
                         while (j + 1 < notes.Count && notes[j + 1].Group == n.Group) j++;
-                        double mid = (t + notes[j].Time) / 2, avail = lastT[want] + H[want];
+                        // 같은 손이 앞 짝에 이어 치는 짝(32비트 약중 → 검엄)은 롤이라 손속 제한 없이 바로 뒤
+                        double mid = (t + notes[j].Time) / 2, avail = n.RollTail ? lastT[want] + 0.001 : lastT[want] + H[want];
                         double T = Math.Max(mid, avail);
                         double slack = Math.Max(0, E - (notes[j].Time - t) / 2);
                         if (T - mid <= slack + Eps)
@@ -65,6 +67,7 @@ namespace TabeopMacro.Core
                             cur = Open(want, t, T, avail, i, notes, strikes, lastT);
                             cur.Group = n.Group;
                             cur.Exact = o.PairExact;
+                            cur.RollTail = n.RollTail;
                             continue;
                         }
                     }
@@ -72,12 +75,51 @@ namespace TabeopMacro.Core
                     for (int j = i; j < notes.Count && notes[j].Group == n.Group; j++) notes[j].Group = -1;
                 }
 
+                // 동타+1키 롤의 1키: 동타를 친 손이 제시간에 그대로 친다. 롤(약지+중지 → 검지)은 손이 한 번 움직이는 것이라
+                // 동타와 1키 사이에는 손속 제한을 두지 않는다. 그 손의 다음 동작은 이 1키부터 손속만큼 뒤.
+                // 꼬리가 동타(검지+엄지)면 둘째 음부터는 꼬리 타격에 붙인다
+                if (n.RollTail && i > 0 && notes[i - 1].RollTail && notes[i - 1].RollId == n.RollId && n.Chord >= 0 && notes[i - 1].Chord == n.Chord
+                    && cur != null && cur.RollTail && cur.Group < 0 && notes[i - 1].Strike == strikes.Count - 1)
+                {
+                    double tt;
+                    if (JoinError(cur, t, E, false, out tt) <= E + Eps)
+                    {
+                        Join(cur, i, tt, notes, lastT);
+                        continue;
+                    }
+                }
+                if (n.RollTail && i > 0 && notes[i - 1].RollId == n.RollId && notes[i - 1].Strike >= 0)
+                {
+                    Strike head = strikes[notes[i - 1].Strike];
+                    if (has[head.Hand] && t - head.Time >= 0.001 && head.Group < 0)
+                    {
+                        cur = Open(head.Hand, t, t, t, i, notes, strikes, lastT);
+                        cur.RollTail = true;
+                        continue;
+                    }
+                }
+
+                // 동타+1키 롤의 시작: 계획한 손이 아직 못 치고(손속) 반대 손은 제시간에 칠 수 있으면 롤 전체(동타+1키)를 반대 손으로.
+                // 동타만 옮기면 롤이 양손으로 갈라진다. 다음 롤은 이 손이 막 쳤으니 같은 방법으로 다시 반대 손이 된다.
+                bool rollHead = n.RollId >= 0 && !n.RollTail && (i == 0 || notes[i - 1].RollId != n.RollId);
+                if (rollHead && has[want] && has[other])
+                {
+                    double lateW = Math.Max(0, lastT[want] + H[want] - t), lateO = Math.Max(0, lastT[other] + H[other] - t);
+                    if (lateW > Eps && lateO + Eps < lateW)
+                    {
+                        MoveRoll(notes, i, layout, other);
+                        want = other;
+                        other = 1 - want;
+                    }
+                }
+
                 // 촘촘한 구간(양손이 번갈아도 제시간에 못 치는 간격)인지
                 bool dense = i > 0 && t - notes[i - 1].Time < (H[0] + H[1]) / 4 - 1e-6;
                 // 손속이 손마다 다르면 촘촘한 구간에서 타격을 허용 오차 안에서 가장 이르게 눌러 느린 손을 빨리 풀어 준다
                 bool early = dense && Math.Abs(H[0] - H[1]) > 1e-3;
                 double tj = 0, errJ = double.PositiveInfinity;
-                if (cur != null && cur.Group < 0) errJ = JoinError(cur, t, E, early, out tj);
+                // 롤의 1키는 제시간에 친 롤의 끝이라 다른 음을 붙여 시각을 옮기지 않는다
+                if (cur != null && cur.Group < 0 && !cur.RollTail) errJ = JoinError(cur, t, E, early, out tj);
 
                 // 동타는 같은 손 타격에 붙인다 (2~4동타는 한 손)
                 bool chordMate = cur != null && n.Chord >= 0 && notes[i - 1].Chord == n.Chord
@@ -115,7 +157,8 @@ namespace TabeopMacro.Core
                 double best;
                 // (큰 동타를 양손으로 나눈 반대쪽 절반은 지금 타격에 붙이지 않는다: 6=3+3, 8=4+4)
                 bool splitHalf = realChord[i] && cur != null && n.Hand >= 0 && n.Hand != cur.Hand;
-                if (dense && !splitHalf && errJ <= E + Eps) { choice = 2; best = errJ; }
+                // 동타+1키 롤의 동타는 앞 타격에 붙이지 않는다 (롤은 그 손의 새 동작)
+                if (dense && !splitHalf && !rollHead && errJ <= E + Eps) { choice = 2; best = errJ; }
                 else if (tw - t <= Eps) { choice = 0; best = 0; }
                 else if (to - t <= Eps) { choice = 1; best = 0; }
                 else if (errJ <= E + Eps) { choice = 2; best = errJ; }
@@ -139,6 +182,21 @@ namespace TabeopMacro.Core
                     double T = choice == 0 ? tw : to;
                     cur = Open(h, t, T, lastT[h] + H[h], i, notes, strikes, lastT);
                 }
+            }
+        }
+
+        // 롤(i부터 같은 RollId인 동타 2 + 1키)을 손 hand로 옮긴다. 손가락 역할은 그대로 (약지·중지·검지).
+        static void MoveRoll(List<Note> notes, int i, Layout layout, int hand)
+        {
+            int id = notes[i].RollId;
+            for (int j = i; j < notes.Count && notes[j].RollId == id; j++)
+            {
+                Note x = notes[j];
+                Role r = x.Proposed >= 0 ? layout.Roles[x.Proposed] : Role.Index;
+                int s = layout.SlotOf[hand, (int)r];
+                if (s >= 0) x.Proposed = s;
+                x.Hand = hand;
+                x.Label = x.Label.Replace(Patterns.HandName(1 - hand), Patterns.HandName(hand));
             }
         }
 
@@ -275,10 +333,12 @@ namespace TabeopMacro.Core
                 proposed.Add(p);
             }
             // 한 음인데 제안 키가 아직 덜 쉬었으면(같은 손가락 최소 간격 미만) 같은 손의 쉰 손가락으로 바꾼다
-            if (proposed != null && k == 1 && T - lastDown[proposed[0]] < o.RecoveryOf(layout.Roles[proposed[0]]))
+            // (동타+1키 롤의 검지는 사용자 규칙이라 그대로 둔다)
+            // (롤의 머리·꼬리는 Fingering이 회복을 보고 정했다: 머리를 검지로 바꾸면 꼬리 검지와 겹친다)
+            if (proposed != null && k == 1 && notes[members[0]].RollId < 0 && T - lastDown[proposed[0]] < o.RecoveryOf(layout.Roles[proposed[0]], layout.Hand[proposed[0]]))
             {
                 foreach (int key in usable)
-                    if ((int)layout.Roles[key] < 4 && T - lastDown[key] >= o.RecoveryOf(layout.Roles[key])) { proposed = null; break; }
+                    if ((int)layout.Roles[key] < 4 && T - lastDown[key] >= o.RecoveryOf(layout.Roles[key], layout.Hand[key])) { proposed = null; break; }
             }
             if (proposed != null && proposed.Count == k) return proposed;
 
@@ -292,7 +352,7 @@ namespace TabeopMacro.Core
 
             var rested = new List<int>();
             var tired = new List<int>();
-            foreach (int key in usable) (T - lastDown[key] >= o.RecoveryOf(layout.Roles[key]) ? rested : tired).Add(key);
+            foreach (int key in usable) (T - lastDown[key] >= o.RecoveryOf(layout.Roles[key], layout.Hand[key]) ? rested : tired).Add(key);
             rested.Sort((a, b) => ((int)layout.Roles[a]).CompareTo((int)layout.Roles[b]));
             tired.Sort((a, b) =>
             {
@@ -327,7 +387,7 @@ namespace TabeopMacro.Core
         {
             int ia = layout.SlotOf[hand, (int)Role.Index], ib = layout.SlotOf[hand, (int)Role.Middle];
             if (ia >= 0 && ib >= 0 && usable.Contains(ia) && usable.Contains(ib)
-                && T - lastDown[ia] >= o.RecoveryOf(Role.Index) && T - lastDown[ib] >= o.RecoveryOf(Role.Middle))
+                && T - lastDown[ia] >= o.RecoveryOf(Role.Index, hand) && T - lastDown[ib] >= o.RecoveryOf(Role.Middle, hand))
                 return new List<int> { ia, ib };
             List<int> best = null;
             double bestRest = double.NegativeInfinity;
@@ -335,7 +395,7 @@ namespace TabeopMacro.Core
             {
                 int a = layout.SlotOf[hand, (int)shape[0]], b = layout.SlotOf[hand, (int)shape[1]];
                 if (a < 0 || b < 0 || !usable.Contains(a) || !usable.Contains(b)) continue;
-                double rest = Math.Min(T - lastDown[a] - o.RecoveryOf(shape[0]), T - lastDown[b] - o.RecoveryOf(shape[1]));
+                double rest = Math.Min(T - lastDown[a] - o.RecoveryOf(shape[0], hand), T - lastDown[b] - o.RecoveryOf(shape[1], hand));
                 if (rest > bestRest + 1e-9) { bestRest = rest; best = new List<int> { a, b }; }
             }
             return best;
@@ -345,13 +405,18 @@ namespace TabeopMacro.Core
         {
             if (s.Group >= 0) return; // 비트 패턴 짝은 Patterns가 붙인 이름을 쓴다
             int k = s.Notes.Count;
+            // 동타+1키 롤로 계획한 대로 쳤으면 Fingering이 붙인 이름을 쓴다
+            bool rolled = true;
+            foreach (int idx in s.Notes) if (notes[idx].RollId < 0 || notes[idx].Hand != s.Hand) rolled = false;
+            if (rolled && (k == 1 || k == 2)) return;
             if (k == 1)
             {
                 Note only = notes[s.Notes[0]];
                 if (s.CapBroken) only.Label += " (손 속도 초과)";
                 return;
             }
-            string text = (s.Chord && s.Rounds == 1 ? "동타 " : "동시입력 ") + k;
+            // 동타가 아닌데 한 손 동작으로 묶인 음: 누르는 시각은 각자 그대로 (초고속 동타만 한 순간에 같이)
+            string text = (s.Chord && s.Rounds == 1 ? "동타 " : s.Rounds > 1 ? "동시입력 " : "한 손 묶음 ") + k;
             if (s.UsesThumb) text += " +엄지";
             if (s.UsesPalm) text += " +손날";
             if (s.Rounds > 1) text += " ×" + s.Rounds + "회";

@@ -9,6 +9,14 @@ namespace TabeopMacro.Core
         {
             var plan = new Plan();
             plan.Notes = PressBuilder.Build(tiles, pitch, multitapHitOnce);
+            if (o.Mode == InputMode.Cycle)
+            {
+                // 순환 방식: 타일마다 키 하나를 타일 시각 그대로 (손속 제한·동시입력·비트 짝 없음)
+                Cycle.Assign(plan.Notes, layout, o, plan);
+                plan.Events = BuildEvents(plan, layout, o);
+                Summarize(plan);
+                return plan;
+            }
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
@@ -36,13 +44,16 @@ namespace TabeopMacro.Core
                 "홀드 " + plan.Holds,
                 "동타 " + plan.Chords,
             };
+            if (plan.Cycle) parts.Insert(0, "순환 방식(최대 " + plan.MaxTier + "키)");
+            if (plan.Rolls > 0) parts.Add("동타+1키 롤 " + plan.Rolls);
+            if (plan.Bursts > 0) parts.Add("질주 묶음 " + plan.Bursts);
             if (plan.PatternPairs > 0)
             {
                 var use = new List<string>();
                 foreach (var kv in plan.PatternUse) use.Add(kv.Key + " " + kv.Value);
                 parts.Add("비트 짝 " + plan.PatternPairs + "개(" + string.Join(", ", use.ToArray()) + ")");
             }
-            if (plan.Simul > 0) parts.Add("동시입력 " + plan.Simul + "번(최대 " + plan.MaxStrike + "키" + (plan.MaxRounds > 1 ? ", 재입력 ×" + plan.MaxRounds : "") + ")");
+            if (plan.Simul > 0) parts.Add("한 손 묶음 " + plan.Simul + "번(최대 " + plan.MaxStrike + "키" + (plan.MaxRounds > 1 ? ", 재입력 ×" + plan.MaxRounds : "") + ")");
             if (plan.ThumbStrikes + plan.PalmStrikes > 0) parts.Add("엄지 " + plan.ThumbStrikes + " · 손날 " + plan.PalmStrikes);
             if (plan.SyncedGroups > 0) parts.Add("레인 정렬 " + plan.SyncedGroups + "묶음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
@@ -71,13 +82,62 @@ namespace TabeopMacro.Core
             for (int s = 0; s < slotCount; s++) uses[s] = new List<Use>();
             var useOf = new Use[notes.Count];
 
+            // 누르는 시각: 각자 타일 시각. 앞 음과 SimulGapSec 이하로 붙은 초고속 동타만 손에 상관없이 한 순간(가운데)에 같이.
+            // 그렇게 붙은 덩어리가 동타 폭(ChordSpanSec)보다 길면 동타가 아니라 초고속 연타라 각자 제 시각.
+            var together = new double[notes.Count];
+            for (int i = 0; i < notes.Count;)
+            {
+                int j = i + 1;
+                while (j < notes.Count && notes[j].Time - notes[j - 1].Time <= o.SimulGapSec + 1e-9) j++;
+                // 한 순간에 누르면 양 끝이 폭의 절반만큼 어긋나므로 폭은 33ms까지 (XPerfect ±16.67ms 안)
+                bool chord = j - i > 1 && !plan.Cycle && notes[j - 1].Time - notes[i].Time <= Math.Min(o.ChordSpanSec, 0.033) + 1e-9;
+                if (chord)
+                {
+                    // 같은 키가 두 번 들어 있으면 한 순간에 누를 수 없다 → 각자 제 시각
+                    var keys = new HashSet<int>();
+                    for (int k = i; k < j && chord; k++) if (notes[k].Slot >= 0 && !keys.Add(notes[k].Slot)) chord = false;
+                }
+                double mid = (notes[i].Time + notes[j - 1].Time) / 2;
+                for (int k = i; k < j; k++) together[k] = chord ? mid : notes[k].Time;
+                i = j;
+            }
+
             foreach (Strike st in plan.Strikes)
             {
                 double T = st.Time + off;
                 int rounds = Math.Max(1, st.Rounds);
                 // 재입력 간격: 타격 시각을 가운데 두고 전체 2ms 안에 나눈다 (오차는 최대 +1ms)
                 double delta = rounds > 1 ? Math.Min(0.0003, 0.002 / (rounds - 1)) : 0;
+                double[] roundTime = null;
+                if (rounds > 1 && o.RepressSec > delta)
+                {
+                    // 채터 방지 모드는 같은 키를 임계값 안에 다시 누르면 버린다 → 재입력을 그보다 넓게 벌린다.
+                    // 한 타격이 그 손 간격의 0.8배를 넘지는 않게 한다 (넘으면 좁히고, 채터 경고가 남는다).
+                    double sep = Math.Min(o.RepressSec, o.HandSecOf(st.Hand) * 0.8 / (rounds - 1));
+                    // 회차마다 그 회차 음들의 한가운데 시각에 누르고 싶다. 회차 사이를 sep 이상 띄우면서
+                    // 가장 큰 어긋남이 가장 작아지게 놓는다 (d = 가운데 − 회차×sep 를 단조 증가로 맞춤).
+                    var lo = new double[rounds]; var hi = new double[rounds];
+                    for (int r = 0; r < rounds; r++) { lo[r] = double.PositiveInfinity; hi[r] = double.NegativeInfinity; }
+                    foreach (int idx in st.Notes)
+                    {
+                        int r = Math.Min(rounds - 1, Math.Max(0, notes[idx].Round));
+                        if (notes[idx].Time < lo[r]) lo[r] = notes[idx].Time;
+                        if (notes[idx].Time > hi[r]) hi[r] = notes[idx].Time;
+                    }
+                    var d = new double[rounds]; var pm = new double[rounds]; var sm = new double[rounds];
+                    for (int r = 0; r < rounds; r++) d[r] = (double.IsInfinity(lo[r]) ? st.Time : (lo[r] + hi[r]) / 2) - r * sep;
+                    for (int r = 0; r < rounds; r++) pm[r] = r == 0 ? d[0] : Math.Max(pm[r - 1], d[r]);
+                    for (int r = rounds - 1; r >= 0; r--) sm[r] = r == rounds - 1 ? d[r] : Math.Min(sm[r + 1], d[r]);
+                    roundTime = new double[rounds];
+                    for (int r = 0; r < rounds; r++) roundTime[r] = r * sep + (pm[r] + sm[r]) / 2 + off;
+                    delta = sep;
+                }
                 double first = T - (rounds - 1) * delta / 2;
+
+                // 사용자 규칙: 한 순간에 같이 누르는 건 눈으로 구분이 안 될 만큼 촘촘한 동타(앞 음과 SimulGapSec 이하)뿐.
+                // 나머지는 한 손 동작으로 묶였어도(손 묶음·비트 짝) 각자 자기 타일 시각에 누른다.
+                // (재입력이 있는 타격은 채터 방지 간격 때문에 위의 회차 시각을 쓴다)
+                bool own = rounds == 1;
 
                 // 와이퍼: 안밖·밖안 롤은 처음 누른 키를 마지막에 뗀다 (계단 계열은 제외)
                 bool wiper = o.Style == RollStyle.InOut || o.Style == RollStyle.OutIn;
@@ -96,8 +156,9 @@ namespace TabeopMacro.Core
                 {
                     Note note = notes[idx];
                     if (note.Slot < 0) continue;
-                    // 짝을 정확한 시각으로 두면 키 모양만 동타, 누르는 시각은 각 타일 그대로
-                    double down = st.Exact ? note.Time + off : first + note.Round * delta;
+                    double down = own ? together[idx] + off
+                        : roundTime != null ? roundTime[Math.Min(rounds - 1, Math.Max(0, note.Round))]
+                        : first + note.Round * delta;
                     note.Press = down - off;
                     var u = new Use { Down = down, Note = idx, Slot = note.Slot, Single = rounds == 1 };
                     useOf[idx] = u;
@@ -126,7 +187,12 @@ namespace TabeopMacro.Core
             {
                 List<Use> list = uses[s];
                 list.Sort((a, b) => a.Down.CompareTo(b.Down));
-                for (int k = 0; k + 1 < list.Count; k++) list[k].NextDown = list[k + 1].Down;
+                for (int k = 0; k + 1 < list.Count; k++)
+                {
+                    list[k].NextDown = list[k + 1].Down;
+                    double again = (list[k + 1].Down - list[k].Down) * 1000;
+                    if (again < plan.MinRepressMs) plan.MinRepressMs = again;
+                }
             }
             if (o.SyncRelease) SyncReleases(plan, useOf, layout, o);
 
@@ -215,7 +281,8 @@ namespace TabeopMacro.Core
                     if (n.IsHold) hold = true;
                     if (sec == int.MinValue) sec = n.Section;
                     else if (n.Section != sec) { other = true; sec = Math.Max(sec, n.Section); }
-                    bool ok = u.Single && !n.IsHold && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8) && layout.Hand[n.Slot] == h;
+                    // 질주 묶음은 키 수와 상관없이 손마다 한꺼번에 뗀다 (레인 길이가 밖→안으로 짧아지게)
+                    bool ok = u.Single && !n.IsHold && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8 || n.Burst) && layout.Hand[n.Slot] == h;
                     if (ok) cand.Add(i); else other = true;
                 }
 

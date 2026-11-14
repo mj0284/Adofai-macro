@@ -20,6 +20,7 @@ namespace TabeopMacro
             settingsPath = Path.Combine(modEntry.Path, "Settings.txt");
             Settings = Settings.Load(settingsPath);
             GameBridge.Init(Log);
+            LimiterWatch.Init(modEntry.Path);
             KeyHook.Start();
             if (!GameBridge.Ready) mod.Logger.Error(GameBridge.Error);
 
@@ -63,7 +64,7 @@ namespace TabeopMacro
 
         static readonly string[] hands = { "왼손", "오른손" };
         static readonly string[] styles = { "안밖", "밖안", "계단", "역계단" };
-        static readonly string[] bases = { "2키기반", "4키기반" };
+        static readonly string[] inputModes = { "타법 (손속·동시입력)", "순환 (타일 시각 그대로)" };
         static readonly string[] maxKeyNames = { "4키", "8키", "12키 (+엄지)", "16키 (+손날)" };
         static readonly int[] maxKeyValues = { 4, 8, 12, 16 };
 
@@ -99,6 +100,8 @@ namespace TabeopMacro
             string rowErr = s.RowError();
             if (rowErr != null) GUILayout.Label("⚠ " + rowErr);
             else if (d != null && d.LayoutError.Length > 0) GUILayout.Label("⚠ " + d.LayoutError);
+            if (LimiterWatch.Warning.Length > 0) GUILayout.Label("⚠ " + LimiterWatch.Warning);
+            if (d != null && d.ChatterWarning.Length > 0) GUILayout.Label("⚠ " + d.ChatterWarning);
             GUILayout.BeginHorizontal();
             GUILayout.Label("최대 사용 키", GUILayout.Width(150));
             int mk = Array.IndexOf(maxKeyValues, s.MaxKeys);
@@ -110,6 +113,21 @@ namespace TabeopMacro
 
             GUILayout.Space(8);
             GUILayout.BeginHorizontal();
+            GUILayout.Label("입력 방식", GUILayout.Width(150));
+            s.InputMode = GUILayout.Toolbar(s.InputMode == 1 ? 1 : 0, inputModes, GUILayout.Width(420));
+            GUILayout.EndHorizontal();
+            if (s.InputMode == 1)
+            {
+                GUILayout.Label("   타일마다 키 하나를 타일 시각 그대로 누른다 (판정 오차 0). 손속 제한·동시입력·비트 짝·동타 규칙은 쓰지 않는다.");
+                GUILayout.Label("   빠르기에 따라 2 → 4 → 8 → 16키를 주손부터 손을 번갈아 돌려 쓴다 (검지 → 중지 → 약지 → 소지 → 엄지 → 손날).");
+                s.Cycle4Bpm = Slider("4키 시작", s.Cycle4Bpm, 300, 6000, " BPM", 50);
+                s.Cycle8Bpm = Slider("8키 시작", Math.Max(s.Cycle4Bpm, s.Cycle8Bpm), 300, 12000, " BPM", 50);
+                s.Cycle16Bpm = Slider("16키 시작", Math.Max(s.Cycle8Bpm, s.Cycle16Bpm), 300, 24000, " BPM", 50);
+                GUILayout.Label("   아래 설정 중 주손·레인 정렬·키 누름 시간·타이밍 보정만 순환 방식에 적용된다.");
+            }
+
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
             GUILayout.Label("주손 (정박)", GUILayout.Width(150));
             s.MainHand = GUILayout.Toolbar(s.MainHand, hands, GUILayout.Width(200));
             GUILayout.EndHorizontal();
@@ -117,10 +135,12 @@ namespace TabeopMacro
             GUILayout.Label("롤 방식", GUILayout.Width(150));
             s.Style = GUILayout.Toolbar(s.Style, styles, GUILayout.Width(360));
             GUILayout.EndHorizontal();
+            GUILayout.Label("   빠른 동타+1키: 한 손이 약지+중지 동타 → 검지 1키를 롤 한 번으로, 다음 짝은 반대 손.  빠른 추가박자(130ms 미만)는 반대 손.");
             GUILayout.BeginHorizontal();
             GUILayout.Label("기반", GUILayout.Width(150));
-            s.FourKeyBase = GUILayout.Toolbar(s.FourKeyBase ? 1 : 0, bases, GUILayout.Width(200)) == 1;
+            GUILayout.Label("자동: 2키기반(양손 번갈아 검지), 2키로는 손가락이 회복 못 하는 곳만 4키기반");
             GUILayout.EndHorizontal();
+            GUILayout.Label("   4키기반: 16비트 = 손마다 중지→검지 4구간 · 24비트 = 동타 3구간 · 32비트 = 동타 4구간 · 빠른 (3)동타+1키 = 한 손 롤 · 큰 동타 연속 = 한 손씩");
 
             GUILayout.Space(8);
             GUILayout.Label("손 매커니즘 (오른손·왼손 따로)");
@@ -128,11 +148,12 @@ namespace TabeopMacro
             s.LeftBpm = Slider("왼손 손속", s.LeftBpm, 300, 3000, " BPM", 10);
             FingerOptions o = s.ToOptions();
             GUILayout.Label("   → 오른손은 " + (o.HandSecOf(1) * 1000).ToString("0.0") + "ms, 왼손은 " + (o.HandSecOf(0) * 1000).ToString("0.0")
-                + "ms 안에 두 번 움직이지 않음. 더 빠른 입력은 동시입력으로 묶음 (BPM 제한 없음).");
-            s.SimulErrMs = Slider("동시입력 허용 오차", s.SimulErrMs, 5, 40, "ms", 0.5f);
+                + "ms 안에 두 번 움직이지 않음. 더 빠른 입력은 한 손 동작으로 묶어 친다 (BPM 제한 없음).");
+            s.SimulErrMs = Slider("한 손 묶음 폭", s.SimulErrMs, 5, 40, "ms", 0.5f);
             double eff = o.EffectiveErrorSec * 1000;
-            string warn = eff > 25 ? "  ⚠ 엄격 판정 Perfect(±25ms) 밖으로 나갈 수 있음" : eff > 16.6 ? "  ⚠ XPerfect(±16.7ms) 밖으로 나갈 수 있음" : "";
-            GUILayout.Label("   → 실제 적용 " + eff.ToString("0.0") + "ms (느린 손 간격의 1/4 이상)" + warn);
+            GUILayout.Label("   → 실제 적용 ±" + eff.ToString("0.0") + "ms (느린 손 간격의 1/4 이상). 묶인 음도 누르는 시각은 각자 타일 시각 그대로.");
+            s.SimulGapMs = Slider("같이 누르는 동타 간격", s.SimulGapMs, 0, 12, "ms", 0.5f);
+            GUILayout.Label("   → 앞 음과 이 간격 이하로 붙은 초고속 동타(예: Phantigma 5·6·10동타)만 한 순간에 같이 누른다. 나머지 동타·짝은 각자 제 시각.");
             s.HumanFingers = GUILayout.Toggle(s.HumanFingers, " 사람 손가락 모델 (손가락마다 회복·누름 시간이 다름)");
             if (s.HumanFingers)
                 GUILayout.Label("   회복 배수: 검지·중지 1.0 · 약지 1.15 · 소지 1.3 · 엄지 1.2 · 손날 1.6  /  누름 배수: 검지 0.9 · 중지 1.0 · 약지 1.05 · 소지 1.1 · 엄지 1.2 · 손날 1.4");
@@ -141,9 +162,9 @@ namespace TabeopMacro
             s.BeatPatterns = GUILayout.Toggle(s.BeatPatterns, " 비트 짝 타법 (24·32·48·64비트)");
             if (s.BeatPatterns)
             {
-                GUILayout.Label("   24비트 6키: 주손 약지+중지 → 주손 검지+엄지 → 부손 중지+검지   /   32비트 8키: 양손 중지+약지 → 검지+엄지");
-                GUILayout.Label("   손속을 넘으면 6키 → 12키(엄지 2키 + 네 손가락), 8키 → 16키(+ 손날 2키). 그래도 넘으면 동시입력.");
-                s.PairExact = GUILayout.Toggle(s.PairExact, " 짝을 각 타일 시각 그대로 누르기 (끄면 한 순간에 동타. 24비트 짝은 15° 어긋남, Perfect 안)");
+                GUILayout.Label("   24비트 6키: 주손 약지+중지 → 주손 검지+엄지 → 부손 중지+검지   /   32비트 8키: 양손 " + (s.Style == 1 ? "약지+중지" : "중지+약지") + " → 검지+엄지");
+                GUILayout.Label("   손속을 넘으면 6키 → 12키(엄지 2키 + 네 손가락), 8키 → 16키(+ 손날 2키). 그래도 넘으면 한 손 묶음.");
+                GUILayout.Label("   짝은 손가락 모양만 동타고, 누르는 시각은 각 타일 그대로 (판정 오차 0).");
             }
 
             GUILayout.Space(8);
@@ -151,8 +172,10 @@ namespace TabeopMacro
             if (s.SyncRelease)
                 GUILayout.Label("   한 손이 한 바퀴 도는 동안(같은 키가 다시 나오기 전까지) 누른 키를 한꺼번에 뗀다. 다음 누름과 붙어 보이지 않게 사이를 비움.");
 
-            s.FingerMs = Slider("한 손가락 최소 간격", s.FingerMs, 60, 250, "ms", 1);
-            GUILayout.Label("   → 2키 교대 최대 " + Bpm(s.FingerMs / 2) + " BPM.  " + TierText(s));
+            s.FingerRatio = Slider("한 손가락 최소 간격 (손 간격 ×)", s.FingerRatio, 1.5f, 4f, "배", 0.01f);
+            FingerOptions fo = s.ToOptions();
+            GUILayout.Label("   → 손속에 비례: 오른손 " + (fo.FingerSecOf(1) * 1000).ToString("0") + "ms · 왼손 " + (fo.FingerSecOf(0) * 1000).ToString("0")
+                + "ms (손 간격 × " + s.FingerRatio.ToString("0.00") + "). " + TierText(s) + ". 손가락이 이 간격(약지·소지는 더 길게) 안에 다시 누르지 않게 고른다.");
             s.ChordMs = Slider("동타로 볼 간격", s.ChordMs, 0, 30, "ms", 1);
             s.TapMs = Slider("키 누름 시간", s.TapMs, 10, 150, "ms", 1);
 
@@ -244,7 +267,7 @@ namespace TabeopMacro
             GUILayout.Label(label, GUILayout.Width(150));
             float v = GUILayout.HorizontalSlider(value, min, max, GUILayout.Width(220));
             v = (float)Math.Round(v / step) * step;
-            GUILayout.Label(" " + v.ToString(step < 1 ? "0.0" : "0") + unit, GUILayout.Width(90));
+            GUILayout.Label(" " + v.ToString(step < 0.1f ? "0.00" : step < 1 ? "0.0" : "0") + unit, GUILayout.Width(90));
             if (ownRow) GUILayout.EndHorizontal();
             return v;
         }
@@ -254,9 +277,7 @@ namespace TabeopMacro
         static string TierText(Settings s)
         {
             FingerOptions o = s.ToOptions();
-            return "1키 ~" + Bpm(o.MinGapFor(1) * 1000) + " / 2키 ~" + Bpm(o.MinGapFor(2) * 1000)
-                + " / 4키 ~" + Bpm(o.MinGapFor(4) * 1000) + " / 6키 ~" + Bpm(o.MinGapFor(6) * 1000)
-                + " / 8키 ~" + Bpm(o.MinGapFor(8) * 1000) + " BPM";
+            return "2키기반(양손 번갈아)으로 ~" + Bpm(o.FingerSec / 2 * 1000) + " BPM까지, 그보다 빠른 곳은 4키기반";
         }
     }
 }

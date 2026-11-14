@@ -153,6 +153,7 @@ namespace TabeopMacro.Game
                     TapsNeeded = fTaps != null ? fTaps(f) : 1,
                     Auto = fAuto != null && fAuto(f),
                     Bpm = baseBpm > 0 && fSpeed != null ? baseBpm * fSpeed(f) : 0,
+                    SongBpm = baseBpm,
                 };
             }
             return tiles;

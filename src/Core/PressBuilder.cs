@@ -21,12 +21,17 @@ namespace TabeopMacro.Core
             var notes = new List<Note>(n);
             int pendingNote = -1, pendingTile = -1;
 
-            // 곡 박자 위치: 1번 타일 = 0박. 타일 i에서 i+1로 가는 동안은 타일 i의 BPM으로 센다 (게임의 entryBeat와 같음)
+            // 곡 박자 위치: 1번 타일 = 0박. 타일 i에서 i+1로 가는 동안은 타일 i의 BPM으로 센다 (게임의 entryBeat와 같음).
+            // 기본 BPM을 알면 타일 BPM을 2배·절반으로 기본 BPM 근처(÷√2 ~ ×√2)에 맞춘다: 속도 ×2·×4로 각도만 바꾼 맵에서도
+            // 16비트가 16비트로 잡힌다 (SetSpeed 배수는 대개 박자가 아니라 타일 모양 때문).
             var beat = new double[n];
             for (int i = 0; i < n; i++) beat[i] = double.NaN;
             if (n > 1) beat[1] = 0;
             for (int i = 1; i + 1 < n; i++)
-                beat[i + 1] = tiles[i].Bpm > 0 ? beat[i] + (tiles[i + 1].EntryTime - tiles[i].EntryTime) * tiles[i].Bpm / 60.0 : double.NaN;
+            {
+                double bpm = Musical(tiles[i].Bpm, tiles[i].SongBpm);
+                beat[i + 1] = bpm > 0 ? beat[i] + (tiles[i + 1].EntryTime - tiles[i].EntryTime) * bpm / 60.0 : double.NaN;
+            }
 
             for (int i = 1; i < n; i++)
             {
@@ -54,6 +59,15 @@ namespace TabeopMacro.Core
             // 마지막 타일이 홀드면 뗄 타일이 없다. 조금 뒤에 뗀다.
             if (pendingNote >= 0) notes[pendingNote].Release = notes[pendingNote].Time + 0.2;
             return notes;
+        }
+
+        public static double Musical(double bpm, double song)
+        {
+            if (!(bpm > 0) || !(song > 0)) return bpm;
+            const double r = 1.41421356;
+            while (bpm >= song * r) bpm /= 2;
+            while (bpm < song / r) bpm *= 2;
+            return bpm;
         }
 
         static int PressCount(TileData[] tiles, int i, bool hitOnce)

@@ -6,3 +6,13 @@ tests/*.exe
 tools/*.exe
 tools/*.csv
 tools/*.png
+# 빌드 결과·백업 (게임에 넣는 DLL은 저장소에 안 올림)
+*.dll
+*.bak
+*.cache
+*.dll.*
+# 개인 설정 (게임이 쓰는 파일)
+Settings.txt
+Settings.txt.*
+# 맵 파일
+*.adofai

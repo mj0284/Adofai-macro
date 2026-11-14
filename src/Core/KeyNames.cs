@@ -99,6 +99,12 @@ namespace TabeopMacro.Core
                 case 0x2D: return "Ins";
                 case 0x09: return "Tab";
                 case 0xDC: return "\\";
+                case 0x15: return "한영";
+                case 0x19: return "한자";
+                case 0xA0: return "LSft";
+                case 0xA1: return "RSft";
+                case 0xA2: return "LCtl";
+                case 0xA3: return "RCtl";
             }
             return name.Length <= 4 ? name.ToUpperInvariant() : name.Substring(0, 4);
         }

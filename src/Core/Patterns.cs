@@ -35,6 +35,15 @@ namespace TabeopMacro.Core
             new Motion(false, Role.Index, Role.Thumb1),
         };
 
+        // 밖안 타법의 32비트 (사용자 규칙): 손마다 약지+중지 → 검지+엄지 (바깥 손가락부터)
+        public static readonly Motion[] EightOutIn =
+        {
+            new Motion(true, Role.Ring, Role.Middle),
+            new Motion(true, Role.Index, Role.Thumb1),
+            new Motion(false, Role.Ring, Role.Middle),
+            new Motion(false, Role.Index, Role.Thumb1),
+        };
+
         public static readonly Motion[] Twelve =
         {
             new Motion(true, Role.Ring, Role.Pinky),
@@ -57,12 +66,14 @@ namespace TabeopMacro.Core
             new Motion(false, Role.Thumb1, Role.Thumb2),
         };
 
-        public static Motion[] Table(int keys)
+        public static Motion[] Table(int keys) { return Table(keys, RollStyle.InOut); }
+
+        public static Motion[] Table(int keys, RollStyle style)
         {
             switch (keys)
             {
                 case 6: return Six;
-                case 8: return Eight;
+                case 8: return style == RollStyle.OutIn ? EightOutIn : Eight;
                 case 12: return Twelve;
                 default: return Sixteen;
             }
@@ -82,10 +93,12 @@ namespace TabeopMacro.Core
             for (int i = 1; i < n;)
             {
                 int c = cls[i];
-                if (c < 24) { i++; continue; }
+                // 진짜 동타(타법이 묶은 동타)에 속한 음은 짝으로 다시 묶지 않는다 (동타가 반으로 갈라진다)
+                // 일직선 질주 묶음(3~8연타)은 질주 규칙이 먼저다
+                if (c < 24 || notes[i].Chord >= 0 || notes[i - 1].Chord >= 0 || notes[i].Burst || notes[i - 1].Burst) { i++; continue; }
                 double g0 = notes[i].Time - notes[i - 1].Time;
                 int j = i;
-                while (j + 1 < n && cls[j + 1] == c && Similar(notes[j + 1].Time - notes[j].Time, g0)) j++;
+                while (j + 1 < n && cls[j + 1] == c && notes[j + 1].Chord < 0 && !notes[j + 1].Burst && Similar(notes[j + 1].Time - notes[j].Time, g0)) j++;
                 PlanRun(notes, i - 1, j, c, layout, o, plan, main, ref group);
                 i = j + 1;
             }
@@ -110,13 +123,13 @@ namespace TabeopMacro.Core
             for (int k = a + 1; k <= b; k++) gaps.Add(notes[k].Time - notes[k - 1].Time);
             gaps.Sort();
             double g = gaps[gaps.Count / 2];
-            // 느린 24비트는 짝으로 묶지 않는다 (홑음으로도 2키 교대 안쪽이면 그냥 친다)
-            if (g >= o.MinGapFor(2)) return;
+            // 2키기반으로 칠 수 있으면(양손 번갈아도 손가락이 회복) 짝으로 묶지 않는다 (사용자 규칙: 어려운 곳만 4키기반)
+            if (2 * g >= o.FingerSec) return;
 
             int perBeat = beatClass / 4;
             int keys = beatClass == 24 ? 6 : beatClass == 32 ? 8 : beatClass == 48 ? 12 : 16;
             bool escalated = false;
-            while (!Feasible(Table(keys), g, layout, o, main))
+            while (!Feasible(Table(keys, o.Style), g, layout, o, main))
             {
                 if (keys == 6) keys = 12;
                 else if (keys == 8) keys = 16;
@@ -124,7 +137,7 @@ namespace TabeopMacro.Core
                 escalated = true;
             }
 
-            Motion[] motions = Table(keys);
+            Motion[] motions = Table(keys, o.Style);
             int cycle = motions.Length * 2;
             // 비트 패턴 구간은 따로 번호를 매긴다 (Fingering 구간 번호와 겹치지 않게)
             for (int k = a; k <= b; k++) { notes[k].Tier = keys; notes[k].Section = 1000000 + a; }
@@ -147,6 +160,11 @@ namespace TabeopMacro.Core
                 {
                     Set(notes[k], layout, hand, m.A, group, head, m);
                     Set(notes[k + 1], layout, hand, m.B, group, head, m);
+                    // 바로 앞 짝을 같은 손이 쳤으면 이 짝은 그 롤의 이어짐 (약중 → 검엄): 손속 제한 없이 같은 손
+                    Motion pm = motions[(pos / 2 + motions.Length - 1) % motions.Length];
+                    bool cont = k >= 2 && notes[k - 1].Group == group - 1 && notes[k - 1].Hand == hand && pm.Main == m.Main
+                        && notes[k].Time - notes[k - 1].Time < o.FingerSec;
+                    notes[k].RollTail = notes[k + 1].RollTail = cont;
                     group++;
                     plan.PatternPairs++;
                     used++;
@@ -166,6 +184,9 @@ namespace TabeopMacro.Core
         {
             int slot = layout.SlotOf[hand, (int)role];
             if (slot < 0) return;
+            // 비트 패턴이 동타+1키 롤보다 먼저다 (롤 표시를 지운다)
+            note.RollId = -1;
+            note.RollTail = false;
             note.Hand = hand;
             note.Proposed = slot;
             note.Group = group;
@@ -195,16 +216,20 @@ namespace TabeopMacro.Core
                     at.Add(i);
                     if (layout.SlotOf[hand, (int)motions[i].A] < 0 || layout.SlotOf[hand, (int)motions[i].B] < 0) return false;
                     // 같은 키는 한 주기에 한 번: 주기 길이가 손가락 회복보다 짧으면 안 된다
-                    if (c * 2 * g < Math.Max(o.RecoveryOf(motions[i].A), o.RecoveryOf(motions[i].B)) - 1e-9) return false;
+                    if (c * 2 * g < Math.Max(o.RecoveryOf(motions[i].A, hand), o.RecoveryOf(motions[i].B, hand)) - 1e-9) return false;
                 }
                 if (at.Count == 0) continue;
+                // 같은 손이 바로 이어 치는 두 동작(약중 → 검엄)은 롤 한 번이라 그 사이는 손속을 보지 않는다.
+                // 롤이 끝나고 그 손이 다시 칠 때까지의 간격만 손속 이상이면 된다.
                 int minSpacing = int.MaxValue;
                 for (int i = 0; i < at.Count; i++)
                 {
                     int next = i + 1 < at.Count ? at[i + 1] : at[0] + c;
+                    if (next - at[i] == 1 && at.Count < c) continue;
                     minSpacing = Math.Min(minSpacing, (next - at[i]) * 2);
                 }
-                if (minSpacing * g < o.HandSecOf(h) - 1e-9) return false;
+                // 손속에 10% 여유가 있어야 짝 타법을 쓴다 (빠듯하면 박자 흔들림에 손속을 넘는다 → 동시입력에 맡긴다)
+                if (minSpacing != int.MaxValue && minSpacing * g < o.HandSecOf(h) * 1.1 - 1e-9) return false;
             }
             return true;
         }

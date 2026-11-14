@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="Sim.cs" />
     <Compile Include="..\src\Core\*.cs" />
+    <Compile Include="..\src\Settings.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>

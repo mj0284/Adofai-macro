@@ -4,13 +4,36 @@ using System; using System.IO; using System.Linq; using System.Collections.Gener
 static class Sim { static void Main(string[] a) {
   Console.OutputEncoding = System.Text.Encoding.UTF8;
   var ci = CultureInfo.InvariantCulture;
-  var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci) }).ToArray();
-  string err; var L = Layout.Parse("Tab 1 2 E", "P = Backspace \\", "Space C", ", .", "A Z", "Enter Delete", 16, out err);
-  var o = new FingerOptions { PairExact = Environment.GetEnvironmentVariable("EXACT") == "1" };
+  var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci), Auto = q.Length > 4 && q[4] == "1", SongBpm = q.Length > 5 ? double.Parse(q[5], ci) : 0 }).ToArray();
+  // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), EXACT=1 (짝을 타일 시각 그대로), MODE=cycle (순환 입력 방식),
+  //            LIMITER=KeyboardChatterBlocker의 Setting.json 경로 (키 제한·채터 임계값에 걸리는 입력 찾기)
+  string err; Layout L; FingerOptions o;
+  string sp = Environment.GetEnvironmentVariable("SETTINGS");
+  if (!string.IsNullOrEmpty(sp)) {
+    var st0 = TabeopMacro.Settings.Load(sp);
+    L = Layout.Parse(st0.LeftKeys, st0.RightKeys, st0.LeftThumb, st0.RightThumb, st0.LeftPalm, st0.RightPalm, st0.MaxKeys, out err);
+    if (L == null) { Console.WriteLine("키 배치 오류: " + err); return; }
+    o = st0.ToOptions();
+    Console.WriteLine("설정 파일: " + string.Join(" ", L.Label) + " · " + (o.Mode == InputMode.Cycle ? "순환" : "타법") + " · 손속 왼 " + o.LeftBpm + " / 오 " + o.RightBpm + " · 롤 " + o.Style);
+  } else {
+    L = Layout.Parse("Tab 1 2 E", "P = Backspace \\", "Space C", ", .", "A Z", "Enter Delete", 16, out err);
+    o = new FingerOptions { PairExact = Environment.GetEnvironmentVariable("EXACT") == "1", Mode = Environment.GetEnvironmentVariable("MODE") == "cycle" ? InputMode.Cycle : InputMode.Tabeop };
+  }
+  string lp0 = Environment.GetEnvironmentVariable("LIMITER");
+  if (!string.IsNullOrEmpty(lp0)) { int cm = LimiterFile.Parse(File.ReadAllText(lp0)).ChatterMs; if (cm > 0) o.RepressSec = (cm + 1) / 1000.0; }  // 게임 안과 같게: 재입력을 채터 임계값보다 넓게
   var sw = System.Diagnostics.Stopwatch.StartNew();
   var p = Planner.Build(tiles, 1.0, false, L, o);
   Console.WriteLine("계획 " + sw.ElapsedMilliseconds + "ms: " + p.Summary);
   var n = p.Notes;
+  Console.WriteLine("같은 키를 다시 누르는 가장 짧은 간격 " + p.MinRepressMs.ToString("F1") + "ms · 쓰는 키: " + string.Join(" ", n.Select(x => x.Slot).Distinct().OrderBy(x => x).Select(x => L.Label[x])));
+  string lp = Environment.GetEnvironmentVariable("LIMITER");
+  if (!string.IsNullOrEmpty(lp)) {
+    var lf = LimiterFile.Parse(File.ReadAllText(lp));
+    var bad = n.Where(x => lf.Enabled && !lf.AllowedVk.Contains(L.Vk[x.Slot])).ToList();
+    Console.WriteLine("키 제한(" + lf.Profile + ", 허용 " + lf.AllowedVk.Count + "키, 채터 " + lf.ChatterMs + "ms): 배치에서 빠진 키 [" + string.Join(" ", lf.Missing(L)) + "] · 무시될 입력 " + bad.Count
+      + (bad.Count > 0 ? " (처음: 타일 " + bad[0].Tile + ", " + bad[0].Time.ToString("F3") + "s, " + L.Label[bad[0].Slot] + ")" : "")
+      + (p.MinRepressMs < lf.ChatterMs ? " · ⚠ 채터 임계값보다 빠른 재입력 있음" : ""));
+  }
   // 키 수 분포
   Console.WriteLine("구간 키 수별 입력: " + string.Join(", ", n.GroupBy(x => x.Tier).OrderBy(g => g.Key).Select(g => g.Key + "키 " + g.Count())));
   // 가장 빠른 간격
@@ -21,6 +44,7 @@ static class Sim { static void Main(string[] a) {
   // 판정 오차 분포
   var errs = n.Select(x => Math.Abs(x.Press - x.Time) * 1000).ToList();
   foreach (var x in n.Where(x => Math.Abs(x.Press - x.Time) * 1000 > 16.67).Take(3)) Console.WriteLine("  큰 오차: " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + x.Label + " " + ((x.Press - x.Time) * 1000).ToString("F1") + "ms");
+  foreach (var x in n.Where(x => x.Label.Contains("손 속도 초과")).Take(5)) Console.WriteLine("  손 속도 초과: 타일 " + x.Tile + " " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + x.Label);
   Console.WriteLine("오차: 0ms " + errs.Count(e => e < 0.01) + ", ≤5ms " + errs.Count(e => e >= 0.01 && e <= 5) + ", ≤16.7ms(XP) " + errs.Count(e => e > 5 && e <= 16.67) + ", 그 이상 " + errs.Count(e => e > 16.67));
   // 구간 타임라인 (같은 Tier 연속 묶음, 0.5초 이상)
   Console.WriteLine("구간 (0.5초 이상):");
@@ -39,7 +63,7 @@ static class Sim { static void Main(string[] a) {
   if (a.Length > 3) { int t0 = int.Parse(a[2]), t1 = int.Parse(a[3]);
     for (int i = 0; i < n.Count; i++) { var x = n[i]; if (x.Tile < t0 || x.Tile > t1) continue;
       double gap = i > 0 ? (x.Time - n[i-1].Time) * 1000 : 0;
-      Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + "  " + x.Label); } }
+      Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + "  " + x.Label + (x.Hand >= 0 && x.Hand != L.Hand[x.Slot] ? "  [계획 " + (x.Hand == 0 ? "왼" : "오") + "]" : "")); } }
   using (var f = new StreamWriter(a[1])) {
     f.WriteLine(string.Join("|", L.Label) + ";" + string.Join("|", Enumerable.Range(0, L.Count).Select(i => L.Hand[i])));
     foreach (var e in p.Events) f.WriteLine(e.Time.ToString("R", ci) + "," + e.Slot + "," + (e.Down ? 1 : 0) + "," + e.Note + "," + n[e.Note].Tier + "," + n[e.Note].Sync);
