@@ -5,9 +5,11 @@ using System.Linq;
 namespace TabeopMacro.Core
 {
     // 사용자 타법 (2.8): 2키기반이 기본이고, 2키기반으로 못 치는 곳만 4키기반으로 친다.
-    //  1. 동타: 12ms 이내로 붙은 입력(전체 폭 35ms 이내)은 한 덩어리.
+    //  1. 동타: 12ms 이내로 붙은 입력(전체 폭 35ms 이내)은 한 덩어리. 앞뒤 간격보다 훨씬 좁은 짝(25ms 이하, 앞뒤 간격의 1/4 이하)도
+    //     타법상 동타다 (2.9.2, 피포피포 21.7ms 짝). 누르는 시각은 어느 쪽이든 각자 타일 시각 그대로.
     //  2. 2키기반: 동작(홑음 또는 동타)마다 손을 번갈아 친다. 홑음은 검지(주손가락), 동타는 그 손 검지+중지
     //     (3동타 검지·중지·약지, 4동타 네 손가락, 5동타 +엄지, 6동타부터 양손). 구간 첫 동작은 주손.
+    //     동타가 이어지면(양손 동타) 정박(박의 앞자리)은 오른손, 엇박은 왼손 (2.9.2, ChainHand).
     //  3. "어려운 곳": 2키기반으로 칠 때 같은 손가락이 회복(FingerSec × 손가락 배수) 전에 다시 눌려야 하는 곳.
     //     그곳만 4키기반:
     //     - 홑음 흐름: 손마다 두 손가락 롤 (밖안: 오 중지→검지, 왼 중지→검지). 16비트는 박에 맞춰 한 박 = 4구간.
@@ -36,15 +38,8 @@ namespace TabeopMacro.Core
             int main = layout.Inner[o.MainHand].Count > 0 ? o.MainHand : 1 - o.MainHand;
             var st = new State(layout, o);
 
-            // 1. 동타 묶기
-            var units = new List<Unit>();
-            for (int i = 0; i < n;)
-            {
-                int j = i + 1;
-                while (j < n && notes[j].Time - notes[j - 1].Time <= o.ChordGapSec && notes[j].Time - notes[i].Time <= o.ChordSpanSec) j++;
-                units.Add(new Unit { Start = i, Count = j - i, Time = notes[i].Time });
-                i = j;
-            }
+            // 1. 동타 묶기 (앞뒤보다 훨씬 좁은 짝도 동타)
+            List<Unit> units = Units(notes, o, true);
             for (int u = 0; u < units.Count; u++)
                 if (units[u].Count > 1) for (int k = 0; k < units[u].Count; k++) notes[units[u].Start + k].Chord = u;
 
@@ -83,6 +78,12 @@ namespace TabeopMacro.Core
                 int hand = lastHand >= 0 && layout.Inner[1 - lastHand].Count > 0 ? 1 - lastHand : main;
                 if (start && unit.Count > 1 && lastChordHand >= 0 && unit.Time - lastChordAt < ChordAlternateSec && layout.Inner[1 - lastChordHand].Count > 0)
                     hand = 1 - lastChordHand;
+                // 동타가 이어지면 정박 오른손 · 엇박 왼손 (사용자 규칙 2.9.2)
+                if (unit.Count > 1 && !four[u] && burstAt[u] < 0)
+                {
+                    int ch = ChainHand(notes, units, u, 0, units.Count - 1, main, layout, o, handAt);
+                    if (ch >= 0) hand = ch;
+                }
                 int sec = four[u] ? zone[u] : section;
                 // 반대 손이 손속 안쪽에서 막 움직였으면 손가락 회복 때문에 반대 손으로 넘기지 않는다
                 bool otherFree = unit.Time - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9;
@@ -183,6 +184,74 @@ namespace TabeopMacro.Core
             foreach (Note note in notes) if (note.IsHold) plan.Holds++;
         }
 
+        // 동타 덩어리: ChordGapSec 이내로 붙은 입력(전체 폭 ChordSpanSec 이내).
+        // narrow면 앞뒤 간격보다 훨씬 좁은 홑음 짝(NarrowChordSec 이하, 앞뒤 간격의 1/4 이하)도 한 동타로 본다 (사용자 규칙 2.9.2).
+        static List<Unit> Units(List<Note> notes, FingerOptions o, bool narrow)
+        {
+            int n = notes.Count;
+            var units = new List<Unit>();
+            for (int i = 0; i < n;)
+            {
+                int j = i + 1;
+                while (j < n && notes[j].Time - notes[j - 1].Time <= o.ChordGapSec && notes[j].Time - notes[i].Time <= o.ChordSpanSec) j++;
+                units.Add(new Unit { Start = i, Count = j - i, Time = notes[i].Time });
+                i = j;
+            }
+            if (!narrow || !(o.NarrowChordSec > o.ChordGapSec)) return units;
+            var merged = new List<Unit>(units.Count);
+            for (int u = 0; u < units.Count; u++)
+            {
+                Unit cur = units[u];
+                while (u + 1 < units.Count && NarrowJoin(notes, cur, units[u + 1], o)) { cur.Count += units[u + 1].Count; u++; }
+                merged.Add(cur);
+            }
+            return merged;
+        }
+
+        // 홑음 a와 바로 뒤 홑음 b를 한 동타(짝)로 볼지: 둘 사이가 NarrowChordSec 이하이고 a 앞·b 뒤 간격의 1/4 이하,
+        // 폭이 동타 폭(ChordSpanSec) 안, 홀드 없음. 이미 동타인 덩어리에 1키를 붙이지는 않는다 (빠른 동타+1키는 롤)
+        static bool NarrowJoin(List<Note> notes, Unit a, Unit b, FingerOptions o)
+        {
+            if (a.Count != 1 || b.Count != 1) return false;
+            int aEnd = a.Start + a.Count - 1, bEnd = b.Start + b.Count - 1;
+            double g = notes[b.Start].Time - notes[aEnd].Time;
+            if (g > o.NarrowChordSec + 1e-9 || notes[bEnd].Time - notes[a.Start].Time > o.ChordSpanSec + 1e-9) return false;
+            double before = a.Start > 0 ? notes[a.Start].Time - notes[a.Start - 1].Time : double.PositiveInfinity;
+            double after = bEnd + 1 < notes.Count ? notes[bEnd + 1].Time - notes[bEnd].Time : double.PositiveInfinity;
+            if (g * 4 > before + 1e-9 || g * 4 > after + 1e-9) return false;
+            for (int k = a.Start; k <= bEnd; k++) if (notes[k].IsHold) return false;
+            return true;
+        }
+
+        // 동타가 이어지는 곳(바로 앞이나 뒤 동작도 0.4초 안의 동타)의 손 (사용자 규칙 2.9.2):
+        //  양손 동타는 정박(박의 앞자리) = 주손(오른손), 엇박 = 부손(왼손).
+        //  박 칸은 이웃 동타와의 박 간격으로 정한다: 8분(반 박)이면 정수 박이 정박·반 박이 엇박, 16분이면 1/4박 칸의 짝수 자리가 정박.
+        //  박을 모르거나, 칸이 8분·16분이 아니거나(4분 이상·셋잇단), 동타가 5개 이상이면 -1 (예전처럼 번갈아).
+        //  정한 손이 손가락 회복 안쪽에서 막 움직였고 반대 손이 더 쉬었으면 반대 손 (한 손이 몰아치지 않게).
+        static int ChainHand(List<Note> notes, List<Unit> units, int k, int lo, int hi, int main, Layout layout, FingerOptions o, double[] handAt)
+        {
+            Unit unit = units[k];
+            if (unit.Count < 2 || unit.Count > 4) return -1;
+            double bt = notes[unit.Start].Beat;
+            if (double.IsNaN(bt)) return -1;
+            double db = double.PositiveInfinity;
+            if (k > lo && units[k - 1].Count >= 2 && unit.Time - units[k - 1].Time < ChordAlternateSec)
+                db = Math.Min(db, bt - notes[units[k - 1].Start].Beat);
+            if (k < hi && units[k + 1].Count >= 2 && units[k + 1].Time - unit.Time < ChordAlternateSec)
+                db = Math.Min(db, notes[units[k + 1].Start].Beat - bt);
+            int cls = Patterns.Snap(db);
+            double q = cls == 8 ? 0.5 : cls == 16 ? 0.25 : 0;
+            if (q == 0) return -1;
+            double x = bt / q;
+            if (Math.Abs(x - Math.Round(x)) > 0.15) return -1;   // 칸에 안 맞는 자리
+            long idx = (long)Math.Round(x);
+            int bh = ((idx % 2) + 2) % 2 == 0 ? main : 1 - main;
+            if (layout.Inner[bh].Count == 0) return -1;
+            double t = unit.Time;
+            if (t - handAt[bh] < o.FingerSecOf(bh) && handAt[1 - bh] < handAt[bh] && layout.Inner[1 - bh].Count > 0) return 1 - bh;
+            return bh;
+        }
+
         // ---- 일직선 질주 (사용자 규칙, 2.9) ----
         //  같은 간격으로 3~8개가 이어지고 앞뒤가 그 간격의 1.4배 이상 비는 홑음 묶음. 2키기반으로 어려운 곳만.
         //  0.4초 안에 같은 크기 묶음이 이어지면 한 줄(train)로 보고, 손가락이 회복할 수 있는 가장 적은 키 수를 고른다.
@@ -200,14 +269,7 @@ namespace TabeopMacro.Core
         {
             int n = notes.Count;
             var done = new bool[n];
-            var units = new List<Unit>();
-            for (int i = 0; i < n;)
-            {
-                int j = i + 1;
-                while (j < n && notes[j].Time - notes[j - 1].Time <= o.ChordGapSec && notes[j].Time - notes[i].Time <= o.ChordSpanSec) j++;
-                units.Add(new Unit { Start = i, Count = j - i, Time = notes[i].Time });
-                i = j;
-            }
+            List<Unit> units = Units(notes, o, false);
             var fast = new bool[units.Count];
             for (int k = 0; k < units.Count; k++)
             {
@@ -515,6 +577,9 @@ namespace TabeopMacro.Core
                     // 바로 앞 동작(동타든 홑음이든)의 반대 손. 그 손이 손속상 아직 못 치면 반대 손
                     if (prevK >= 0 && t - units[prevK].Time < ChordAlternateSec && prevHand >= 0) hand = 1 - prevHand;
                     else if (lastHand >= 0 && prevK < 0 && t - handAt[lastHand] < o.FingerSec) hand = 1 - lastHand;
+                    // 양손 동타: 정박(박의 앞자리) 오른손, 엇박 왼손 (사용자 규칙 2.9.2)
+                    int bh = ChainHand(notes, units, k, a, b, main, layout, o, handAt);
+                    if (bh >= 0) hand = bh;
                     if (t - handAt[hand] < o.HandSecOf(hand) - 1e-9 && t - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9 && layout.Inner[1 - hand].Count > 0)
                         hand = 1 - hand;
                     string nm;

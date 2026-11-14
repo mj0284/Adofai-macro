@@ -113,6 +113,9 @@ namespace TabeopMacro.Core
         public double FingerSecOf(int h) { return FingerRatio > 0 ? HandSecOf(h) * FingerRatio : fingerSec; }
         public double ChordGapSec = 0.012;
         public double ChordSpanSec = 0.035;
+        // 타법상 동타로 보는 좁은 짝 (사용자 규칙 2.9.2): ChordGapSec보다 벌어져도 이 간격 이하이고 앞뒤 간격의 1/4 이하면
+        // 한 동타(한 손 검지+중지)로 친다. 누르는 시각은 각자 타일 시각 그대로 (피포피포 230 BPM의 1/12박 = 21.7ms 짝)
+        public double NarrowChordSec = 0.025;
         public double TapSec = 0.060;     // 키를 누르고 있는 시간
         public double OffsetSec = 0;      // + 면 늦게
         public double LeftBpm = 1120;     // 왼손 손속: 한 손이 누를 수 있는 최대 빠르기 (동작/분)

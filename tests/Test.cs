@@ -663,6 +663,131 @@ static class Test
         Check(bad == 0, name + " 한 손가락 빠른 재입력 " + bad + "번 (처음: " + first + ")");
     }
 
+    // 곡 song BPM에서 박 위치(0박부터) → 타일 (1번 타일 = 0박)
+    static TileData[] AtBeats(double song, List<double> beats)
+    {
+        var tl = new List<TileData> { new TileData { EntryTime = -1, HoldLength = -1, TapsNeeded = 1, Bpm = song, SongBpm = song } };
+        foreach (double b in beats) tl.Add(new TileData { EntryTime = b * 60 / song, HoldLength = -1, TapsNeeded = 1, Bpm = song, SongBpm = song });
+        return tl.ToArray();
+    }
+
+    static bool OnBeat(double beat, double q) { double x = beat / q; return ((long)Math.Round(x)) % 2 == 0; }
+
+    // 피포피포(Neko Hacker, 230 BPM) 모양 (사용자 신고 2.9.2). 사용자 설정: 손속 1000/1000, 손가락 배수 2.33(140ms), 밖안, 동타 간격 12ms
+    static void PipoTests()
+    {
+        Console.WriteLine("\n[피포피포 230 BPM: 느린 동타+1키는 2키기반, 동타가 이어지면 정박 오른손 · 엇박 왼손]");
+        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036 };
+        const double song = 230;
+        double beatSec = 60 / song;
+
+        // 1. 8분마다 1/12박(21.7ms) 짝(P) 또는 홑음(S), _ = 쉼. 짝은 앞뒤 간격(108.7ms 이상)보다 훨씬 좁아서 타법상 동타:
+        //    2키기반 = 짝은 한 손 검지+중지(누르는 시각은 각자), 홑음은 반대 손 검지, 동작마다 손 번갈아.
+        //    동타가 이어지면 정박(정수 박) 오른손 · 엇박(반 박) 왼손 — 쉼표 뒤에서도
+        foreach (string pat in new[] { "PSPPSPPPPSPPSPPP", "P_SPPPSP_PPS" })
+        {
+            var beats = new List<double> { 0 };
+            var acts = new List<Tuple<char, double>>();
+            for (int k = 0; k < pat.Length; k++)
+            {
+                double t = 1 + k * 0.5;
+                if (pat[k] == '_') continue;
+                beats.Add(t);
+                if (pat[k] == 'P') beats.Add(t + 1.0 / 12);
+                acts.Add(Tuple.Create(pat[k], t));
+            }
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            string name = "피포피포 느린 동타+1키 " + pat;
+            Validate(p, beats.Count, o, name);
+            Check(p.Rolls == 0 && p.Notes.All(x => x.Tier <= 2), name + ": 2키기반이어야 함 (롤 " + p.Rolls + ", 최대 " + p.Notes.Max(x => x.Tier) + "키)");
+            Check(p.MaxErrorMs < 0.01, name + " 오차 " + p.MaxErrorMs);
+            int i = 1, prevHand = -1;
+            double prevT = double.NegativeInfinity;
+            for (int k = 0; k < acts.Count; k++)
+            {
+                char kind = acts[k].Item1;
+                double t = acts[k].Item2;
+                Note a = p.Notes[i];
+                int h = L.Hand[a.Slot];
+                if (kind == 'P')
+                {
+                    Note b = p.Notes[i + 1];
+                    var roles = new[] { L.Roles[a.Slot], L.Roles[b.Slot] }.OrderBy(r => r).ToArray();
+                    Check(a.Chord >= 0 && a.Chord == b.Chord, name + " " + t + "박 짝이 동타로 안 묶임");
+                    Check(L.Hand[b.Slot] == h && roles[0] == Role.Index && roles[1] == Role.Middle, name + " " + t + "박 짝: 한 손 검지+중지가 아님 " + L.Label[a.Slot] + " " + L.Label[b.Slot]);
+                    Check(Math.Abs(b.Press - a.Press - beatSec / 12) < 1e-6, name + " " + t + "박 짝: 누르는 시각이 각자가 아님");
+                    bool chain = (k > 0 && acts[k - 1].Item1 == 'P' && t - acts[k - 1].Item2 < 0.6) || (k + 1 < acts.Count && acts[k + 1].Item1 == 'P' && acts[k + 1].Item2 - t < 0.6);
+                    if (chain) Check(h == (OnBeat(t, 0.5) ? 1 : 0), name + " " + t + "박 동타: " + (OnBeat(t, 0.5) ? "정박은 오른손" : "엇박은 왼손") + "이어야 함");
+                    i += 2;
+                }
+                else
+                {
+                    Check(L.Roles[a.Slot] == Role.Index, name + " " + t + "박 홑음은 검지 " + L.Label[a.Slot]);
+                    i++;
+                }
+                if (t - prevT < 0.6) Check(h != prevHand, name + " " + t + "박: 동작마다 손 번갈아");
+                prevHand = h;
+                prevT = t;
+            }
+            CheckRest(p, o, name);
+            Console.WriteLine("  " + pat + ": " + Motions(p, 1, 12));
+        }
+
+        // 짝이 25ms보다 넓으면(27ms) 동타가 아니다 / 짝이 16분 흐름에 붙어 있으면(앞 간격 65ms < 짝×4) 동타가 아니다
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 6; k++) { beats.Add(1 + k * 0.5); beats.Add(1 + k * 0.5 + 0.027 / beatSec); }
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "pair27");
+            Check(p.Notes.All(x => x.Chord < 0), "27ms 짝은 동타가 아님");
+            beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++) beats.Add(1 + k * 0.25);
+            beats.Add(3.0 + 1.0 / 12);
+            for (int k = 1; k < 5; k++) beats.Add(3.0 + k * 0.25);
+            p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "pairInStream");
+            Check(p.Notes.All(x => x.Chord < 0), "16분 흐름에 붙은 21.7ms 짝은 동타가 아님");
+        }
+
+        // 2. 빠른 동타+1키 (피포피포 12.3~15초): 1/24박(10.9ms) 동타 + 16분 홑음 → 지금처럼 롤 (약지+중지 → 검지), 짝마다 손 번갈아, 정박 오른손
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++) { double t = 2 + k * 0.5; beats.Add(t); beats.Add(t + 1.0 / 24); beats.Add(t + 0.25); }
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            string name = "피포피포 빠른 동타+1키";
+            Validate(p, beats.Count, o, name);
+            Check(p.Rolls == 8, name + " 롤 " + p.Rolls + " != 8");
+            for (int k = 0; k < 8; k++)
+            {
+                Note a = p.Notes[1 + 3 * k], b = p.Notes[2 + 3 * k], s = p.Notes[3 + 3 * k];
+                int h = L.Hand[a.Slot];
+                var roles = new[] { L.Roles[a.Slot], L.Roles[b.Slot] }.OrderBy(r => r).ToArray();
+                Check(L.Hand[b.Slot] == h && roles[0] == Role.Middle && roles[1] == Role.Ring, name + " 짝 " + k + " 약지+중지가 아님");
+                Check(L.Hand[s.Slot] == h && L.Roles[s.Slot] == Role.Index && Math.Abs(s.Press - s.Time) < 1e-9, name + " 짝 " + k + " 1키는 같은 손 검지 제시간");
+                Check(h == (k % 2 == 0 ? 1 : 0), name + " 짝 " + k + ": " + (k % 2 == 0 ? "정박 오른손" : "엇박 왼손"));
+            }
+            CheckRest(p, o, name);
+            Console.WriteLine("  빠른 동타+1키: " + Motions(p, 1, 8));
+        }
+
+        // 3. 16분 동타 연속 (4키기반 구간의 동타 이어짐): 반 박 칸의 앞자리(x.0, x.5) 오른손, 뒷자리(x.25, x.75) 왼손
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 10; k++) { double t = 2 + k * 0.25; beats.Add(t); beats.Add(t + 1.0 / 24); }
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            string name = "피포피포 16분 동타 연속";
+            Validate(p, beats.Count, o, name);
+            for (int k = 0; k < 10; k++)
+            {
+                Note a = p.Notes[1 + 2 * k], b = p.Notes[2 + 2 * k];
+                Check(L.Hand[a.Slot] == L.Hand[b.Slot], name + " " + k + " 동타가 한 손이 아님");
+                Check(L.Hand[a.Slot] == (k % 2 == 0 ? 1 : 0), name + " " + k + ": " + (k % 2 == 0 ? "앞자리 오른손" : "뒷자리 왼손"));
+            }
+            CheckRest(p, o, name);
+            Console.WriteLine("  16분 동타 연속: " + Motions(p, 1, 6));
+        }
+    }
+
     // 다른 모드(KeyboardChatterBlocker)의 키 제한: 허용 목록에 없는 키를 배치에서 찾아낸다
     static void LimiterTests()
     {
@@ -960,6 +1085,7 @@ static class Test
         SimulTests();
         BurstTests();
         FingerRatioTests();
+        PipoTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }
