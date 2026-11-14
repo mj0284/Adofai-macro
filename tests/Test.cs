@@ -165,6 +165,8 @@ static class Test
 
     static void BeatTests(FingerOptions o)
     {
+        // Beats()는 각도가 있는 타일(24비트 30°, 32비트 22.5°)이라 트릴이 된다. 짝 타법은 트릴 규칙을 끄고 따로 검사한다 (트릴은 TrillTests)
+        var pat = new FingerOptions { Trills = false };
         Console.WriteLine("\n[레인 정렬: 4·6·8키 구간은 손마다 누르는 시각은 달라도 떼는 시각은 같게 (누름ms→뗌ms)]");
         {
             var p = Planner.Build(Stream(900, 41), 1.0, false, L, o); Validate(p, 40, o, "sync900"); CheckSync(p, "4키 900 BPM (롤)", true, 0.95, 2, 2);
@@ -174,11 +176,11 @@ static class Test
             Console.WriteLine("    (정렬 끔: " + Natural(q, 4) + ")");
             p = Planner.Build(Stream(1500, 61), 1.0, false, L, o); Validate(p, 60, o, "sync1500"); CheckSync(p, "4키 1500 BPM (손 교대)", true, 0.95, 2, 2);
             p = Planner.Build(Stream(2240, 81), 1.0, false, L, o); Validate(p, 80, o, "sync2240"); CheckSync(p, "6키 2240 BPM", true, 0.95, 3, 3);
-            p = Planner.Build(Beats(200, 24, 48), 1.0, false, L, o); Validate(p, 48, o, "sync24"); CheckSync(p, "24비트 6키 (곡 200)", true, 0.95, 2, 4);
-            p = Planner.Build(Beats(200, 32, 64), 1.0, false, L, o); Validate(p, 64, o, "sync32"); CheckSync(p, "32비트 8키 (곡 200)", true, 0.95, 4, 4);
-            var po = new FingerOptions { PairExact = true };
+            p = Planner.Build(Beats(200, 24, 48), 1.0, false, L, pat); Validate(p, 48, pat, "sync24"); CheckSync(p, "24비트 6키 (곡 200)", true, 0.95, 2, 4);
+            p = Planner.Build(Beats(200, 32, 64), 1.0, false, L, pat); Validate(p, 64, pat, "sync32"); CheckSync(p, "32비트 8키 (곡 200)", true, 0.95, 4, 4);
+            var po = new FingerOptions { PairExact = true, Trills = false };
             p = Planner.Build(Beats(200, 32, 64), 1.0, false, L, po); Validate(p, 64, po, "sync32exact"); CheckSync(p, "32비트 8키 짝 정확", false, 0.95, 4, 4);
-            p = Planner.Build(Beats(400, 24, 96), 1.0, false, L, o); Validate(p, 96, o, "sync24fast"); CheckSync(p, "24비트 곡 400 (12키라 대상 아님)", false, 0);
+            p = Planner.Build(Beats(400, 24, 96), 1.0, false, L, pat); Validate(p, 96, pat, "sync24fast"); CheckSync(p, "24비트 곡 400 (12키라 대상 아님)", false, 0);
             var r = new Random(3); var tl = new List<TileData>(); double tt = -0.1;
             for (int i = 0; i < 3000; i++) { tt += new[] { 0.06, 0.045, 0.03, 0.075, 0.02 }[r.Next(5)]; tl.Add(new TileData { EntryTime = tt, HoldLength = r.Next(40) == 0 ? 1 : -1, TapsNeeded = 1 }); }
             p = Planner.Build(tl.ToArray(), 1.0, false, L, o); Validate(p, p.Notes.Count, o, "syncRandom"); CheckSync(p, "랜덤 3000타일 (홀드 섞임)", false, 0.6);
@@ -193,8 +195,8 @@ static class Test
         {
             int N = c.Item1; double bpm = c.Item2;
             int count = N * 4;
-            var p = Planner.Build(Beats(bpm, N, count), 1.0, false, L, o);
-            Validate(p, count, o, N + "bit" + bpm);
+            var p = Planner.Build(Beats(bpm, N, count), 1.0, false, L, pat);
+            Validate(p, count, pat, N + "bit" + bpm);
             int start = p.Strikes.FindIndex(s => p.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
             string label = p.Notes[p.Strikes[Math.Max(0, start)].Notes[0]].Label;
             Console.WriteLine(string.Format("  {0}비트 곡 {1} BPM (타일 {2}): {3,-34} | {4}  · 최대 오차 {5:F1}ms",
@@ -235,7 +237,7 @@ static class Test
 
         Console.WriteLine("\n[사람 손가락 모델: 누름 시간 (ms)]");
         {
-            var p = Planner.Build(Beats(150, 24, 48), 1.0, false, L, o);
+            var p = Planner.Build(Beats(150, 24, 48), 1.0, false, L, pat);
             var held = new Dictionary<string, double>();
             var downAt = new Dictionary<int, double>();
             foreach (var e in p.Events)
@@ -248,7 +250,7 @@ static class Test
 
         Console.WriteLine("\n[짝을 정확한 시각으로 (PairExact)]");
         {
-            var o4 = new FingerOptions { PairExact = true };
+            var o4 = new FingerOptions { PairExact = true, Trills = false };
             var p = Planner.Build(Beats(150, 24, 48), 1.0, false, L, o4);
             Validate(p, 48, o4, "exact");
             Console.WriteLine("  최대 오차 " + p.MaxErrorMs.ToString("F1") + "ms · " + Motions(p, 0, 3));
@@ -416,10 +418,11 @@ static class Test
             Console.WriteLine("  6동타(1.6ms 간격): 한 순간 · 최대 오차 " + p.MaxErrorMs.ToString("F1") + "ms");
         }
         // 24비트 짝 (곡 210·262 BPM): 키 모양은 짝, 누르는 시각은 각 타일 → 오차 0
+        var pat = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, Trills = false };
         foreach (double bpm in new[] { 210.0, 262.0 })
         {
-            var p = Planner.Build(Beats(bpm, 24, 96), 1.0, false, L, o);
-            Validate(p, 96, o, "24bit exact " + bpm);
+            var p = Planner.Build(Beats(bpm, 24, 96), 1.0, false, L, pat);
+            Validate(p, 96, pat, "24bit exact " + bpm);
             Check(p.PatternPairs > 0, "24비트 " + bpm + " 짝이 없음");
             Check(p.MaxErrorMs < 0.01, "24비트 " + bpm + " 짝 오차 " + p.MaxErrorMs.ToString("F2") + "ms");
             Console.WriteLine("  24비트 곡 " + bpm + " BPM: 짝 " + p.PatternPairs + "개 · 최대 오차 " + p.MaxErrorMs.ToString("F1") + "ms");
@@ -559,9 +562,9 @@ static class Test
             Check(lead.Rolls == 0, "1키가 다음 동타에 더 가까우면 롤이 아님 " + lead.Rolls);
         }
 
-        Console.WriteLine("\n[밖안 32비트: 손마다 약지+중지 → 검지+엄지]");
+        Console.WriteLine("\n[밖안 32비트 짝 타법 (일직선·각도 모름 연타): 손마다 약지+중지 → 검지+엄지]");
         {
-            var o = new FingerOptions { Style = RollStyle.OutIn };
+            var o = new FingerOptions { Style = RollStyle.OutIn, Trills = false };
             foreach (double bpm in new[] { 150.0, 200.0 })
             {
                 var p = Planner.Build(Beats(bpm, 32, 128), 1.0, false, L, o);
@@ -572,7 +575,7 @@ static class Test
                 Console.WriteLine("  곡 " + bpm + " BPM: " + m + " | " + Motions(p, start + 4, 4));
             }
             // 안밖은 그대로 중지+약지
-            var q = Planner.Build(Beats(200, 32, 128), 1.0, false, L, new FingerOptions { Style = RollStyle.InOut });
+            var q = Planner.Build(Beats(200, 32, 128), 1.0, false, L, new FingerOptions { Style = RollStyle.InOut, Trills = false });
             int st = q.Strikes.FindIndex(s => q.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
             Check(Motions(q, st, 4) == "오[= BS] 오[P ,] 왼[2 1] 왼[E Spc]", "안밖 32비트: " + Motions(q, st, 4));
         }
@@ -796,7 +799,10 @@ static class Test
             int first = beats.Count;   // 5연타 첫 음의 노트 번호 (0박 홑음이 노트 0)
             for (int k = 0; k < 5; k++) beats.Add(16.5 + k * 0.25);
             beats.Add(18.5); beats.Add(18.5 + 1.0 / 12); beats.Add(19.0);
-            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            var tiles = AtBeats(song, beats);
+            // 5연타는 일직선 질주: 속도 ×4로 16분이 180°가 되게 (꺾인 45°면 트릴)
+            for (int i = first; i < first + 5; i++) tiles[i].Bpm = song * 4;
+            var p = Planner.Build(tiles, 1.0, false, L, o);
             string name = "피포피포 4.30초 5연타";
             Validate(p, beats.Count, o, name);
             Check(Math.Abs(p.Notes[first].Time - 4.304) < 0.001, name + " 시각 " + p.Notes[first].Time.ToString("F3"));
@@ -806,6 +812,136 @@ static class Test
             Check(p.Notes.Take(first).All(x => x.Tier <= 2), name + ": 앞 구간은 2키기반");
             CheckRest(p, o, name);
             Console.WriteLine("  4.30초 5연타: " + Motions(p, p.Notes[first - 2].Strike, 5));
+        }
+    }
+
+    // 박 위치에서 묶음 크기 size씩 자른 키 순서 (트릴 묶음 검사용)
+    static List<string> GroupKeys(Plan p, int from, int count, int size)
+    {
+        var r = new List<string>();
+        for (int g = 0; g * size < count; g++)
+            r.Add(string.Join(" ", Enumerable.Range(from + g * size, Math.Min(size, count - g * size)).Select(i => L.Label[p.Notes[i].Slot])));
+        return r;
+    }
+
+    // 각도 트릴 (사용자 규칙 2.9.2): 꺾인 각도로 공이 도는 빠른 홑음 연타는 박 나눔으로 3음/4음씩 묶어
+    // 질주처럼 3·6·12 / 4·8·16키. 일직선(180°)은 질주, 동타는 동타 규칙. 사용자 설정(손속 1000, 배수 2.33, 밖안)
+    static void TrillTests()
+    {
+        Console.WriteLine("\n[각도 트릴: 3음 = 3·6·12키, 4음 = 4·8·16키 (질주처럼 한 키씩, 박에 맞춰 묶음)]");
+        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036 };
+
+        // 230 BPM, 2박부터 4박 동안 박당 per음 (AtBeats는 기본 속도라 박당 4음 = 45°, 6음 = 30°, 8음 = 22.5° …)
+        var cases = new[]
+        {
+            Tuple.Create(230.0, 4, 4, new[] { "= P 2 E" }),
+            Tuple.Create(230.0, 6, 6, new[] { "BS = P", "1 2 E" }),
+            Tuple.Create(230.0, 8, 8, new[] { "\\ BS = P", "Tab 1 2 E" }),
+            Tuple.Create(230.0, 12, 12, new[] { "\\ BS =", "Tab 1 2", ". , P", "C Spc E" }),
+            Tuple.Create(230.0, 16, 16, new string[0]),
+            Tuple.Create(180.0, 6, 3, new[] { "E = P" }),   // 느린 셋잇단(55.6ms): 3키 = 왼 검지 → 오 중지·검지
+        };
+        foreach (var c in cases)
+        {
+            double song = c.Item1; int per = c.Item2, tier = c.Item3;
+            int size = per % 3 == 0 ? 3 : 4;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < per * 4; k++) beats.Add(2 + k / (double)per);
+            beats.Add(8);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            string name = "트릴 " + song + " BPM 박당 " + per + "음";
+            Validate(p, beats.Count, o, name);
+            var run = Enumerable.Range(1, per * 4).Select(i => p.Notes[i]).ToList();
+            Check(p.Trills == 1 && run.All(x => x.Trill && x.Tier == tier), name + ": 트릴 " + tier + "키여야 함 (" + run[0].Label + ")");
+            Check(p.PatternPairs == 0 && p.Bursts == 0, name + ": 짝 타법·질주가 섞임");
+            Check(p.MaxErrorMs < 0.01, name + " 오차 " + p.MaxErrorMs);
+            Check(run.Select(x => x.Slot).Distinct().Count() == tier, name + ": 쓰는 키 " + run.Select(x => x.Slot).Distinct().Count() + " != " + tier);
+            var groups = GroupKeys(p, 1, per * 4, size);
+            for (int g = 0; g < groups.Count && c.Item4.Length > 0; g++)
+                Check(groups[g] == c.Item4[g % c.Item4.Length], name + " 묶음 " + g + ": " + groups[g] + " (기대 " + c.Item4[g % c.Item4.Length] + ")");
+            // 묶음 안은 한 손씩(3키는 왼1 오2), 6키부터는 묶음마다 손을 바꾼다. 첫 묶음(정박)은 오른손부터 (3키는 부손 1 → 주손 2)
+            if (tier >= 6)
+                for (int g = 0; g * size < run.Count; g++)
+                {
+                    var hands = run.Skip(g * size).Take(size).Select(x => L.Hand[x.Slot]).Distinct().ToList();
+                    Check(hands.Count == 1 && hands[0] == (g % 2 == 0 ? 1 : 0), name + " 묶음 " + g + " 손");
+                }
+            CheckRest(p, o, name);
+            Console.WriteLine(string.Format("  {0,-26} {1}", name + " (" + (60 / song / per * 1000).ToString("F1") + "ms)", string.Join(" | ", groups.Take(4))) + "  (" + run[0].Label + ")");
+        }
+
+        // 질주 ↔ 트릴: 같은 16분 5연타(앞뒤 쉼)라도 일직선(속도 ×4, 180°)이면 질주 5연타, 꺾이면(45°) 트릴 4음 4키
+        {
+            const double song = 230;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 5; k++) beats.Add(2 + k * 0.25);
+            beats.Add(4);
+            var bent = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            var straightTiles = AtBeats(song, beats);
+            for (int i = 1; i <= 5; i++) straightTiles[i].Bpm = song * 4;
+            var straight = Planner.Build(straightTiles, 1.0, false, L, o);
+            Validate(bent, beats.Count, o, "trill5 bent");
+            Validate(straight, beats.Count, o, "trill5 straight");
+            string kb = string.Join(" ", Enumerable.Range(1, 5).Select(i => L.Label[bent.Notes[i].Slot]));
+            string ks = string.Join(" ", Enumerable.Range(1, 5).Select(i => L.Label[straight.Notes[i].Slot]));
+            Check(bent.Trills == 1 && bent.Bursts == 0 && kb == "= P 2 E =", "꺾인 5연타는 트릴 4음 4키: " + kb);
+            Check(straight.Bursts == 1 && straight.Trills == 0 && ks == "BS = P 2 E", "일직선 5연타는 질주: " + ks);
+            Console.WriteLine("  16분 5연타: 꺾임(45°) 트릴 " + kb + " / 일직선(180°) 질주 " + ks);
+        }
+
+        // 트릴 중간의 동타는 동타 규칙 그대로 (트릴이 끊긴다): 32분 트릴 사이 1/24박 동타
+        {
+            const double song = 230;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++) beats.Add(2 + k * 0.125);
+            beats.Add(3.0); beats.Add(3.0 + 1.0 / 24);
+            for (int k = 1; k < 8; k++) beats.Add(3 + k * 0.125);
+            beats.Add(5);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "trill+chord");
+            Note a = p.Notes[9], b = p.Notes[10];
+            Check(a.Chord >= 0 && a.Chord == b.Chord && !a.Trill && !b.Trill && L.Hand[a.Slot] == L.Hand[b.Slot], "트릴 사이 동타는 동타 (한 손): " + a.Label);
+            Check(Enumerable.Range(1, 8).All(i => p.Notes[i].Trill) && Enumerable.Range(11, 7).All(i => p.Notes[i].Trill), "동타 앞뒤는 트릴");
+            Console.WriteLine("  트릴 사이 동타: " + Motions(p, p.Notes[7].Strike, 5));
+        }
+
+        // 순환 방식도 같은 트릴 규칙 (박당 16음 16.3ms = 3680 BPM → 4음 16키, 타일 시각 그대로)
+        {
+            const double song = 230;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 64; k++) beats.Add(2 + k / 16.0);
+            beats.Add(8);
+            var oc = new FingerOptions { Mode = InputMode.Cycle, Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33 };
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, oc);
+            ValidateCycle(p, beats.Count, "cycleTrill");
+            var run = Enumerable.Range(1, 64).Select(i => p.Notes[i]).ToList();
+            Check(run.All(x => x.Trill && x.Tier == 16) && run.Select(x => x.Slot).Distinct().Count() == 16, "순환 트릴 16키: " + run[0].Label);
+        }
+
+        // 랜덤 4000타일, 각도 있음 (곡 200 BPM 기본 속도: 간격 = 각도. 같은 간격이 이어지는 꺾인 연타·동타·홀드·미드스핀 섞임)
+        foreach (bool cycle in new[] { false, true })
+        {
+            var rnd = new Random(5); var tl = new List<TileData>(); double tt = -0.3;
+            double[] gaps = { 0.15, 0.075, 0.0375, 0.05, 0.025, 0.01875, 0.0125, 0.004, 0.3 };
+            double gap = 0.075;
+            for (int i = 0; i < 4000; i++)
+            {
+                if (rnd.Next(6) == 0) gap = gaps[rnd.Next(gaps.Length)];   // 같은 간격이 몇 개씩 이어진다
+                tt += gap;
+                var td = new TileData { EntryTime = tt, HoldLength = -1, TapsNeeded = 1, Bpm = 200, SongBpm = 200 };
+                if (rnd.Next(70) == 0) td.HoldLength = 1;
+                if (rnd.Next(90) == 0) td.MidSpin = true;
+                if (rnd.Next(150) == 0) td.TapsNeeded = 2 + rnd.Next(3);
+                tl.Add(td);
+            }
+            var arr = tl.ToArray();
+            for (int i = 1; i < arr.Length; i++) if (arr[i - 1].MidSpin) arr[i].EntryTime = arr[i - 1].EntryTime;
+            var oo = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, Mode = cycle ? InputMode.Cycle : InputMode.Tabeop };
+            var p = Planner.Build(arr, 1.0, false, L, oo);
+            if (cycle) ValidateCycle(p, p.Notes.Count, "trillRandomCycle");
+            else { Validate(p, p.Notes.Count, oo, "trillRandom"); CheckSync(p, "랜덤 4000타일 각도 있음", false, 0.5); }
+            Check(p.Trills > 0, "랜덤 각도 타일에 트릴이 없음");
+            Console.WriteLine("  랜덤 각도 (" + (cycle ? "순환" : "타법") + "): " + p.Summary);
         }
     }
 
@@ -1107,6 +1243,7 @@ static class Test
         BurstTests();
         FingerRatioTests();
         PipoTests();
+        TrillTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

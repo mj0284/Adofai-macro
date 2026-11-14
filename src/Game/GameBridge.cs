@@ -77,7 +77,7 @@ namespace TabeopMacro.Game
                 if (missing.Count > 0) { Error = "게임에서 못 찾은 멤버: " + string.Join(", ", missing.ToArray()); return; }
                 Ready = true;
                 log("게임 연결 완료" + (fTaps == null ? " (다중탭 정보 없음)" : "") + (rdcAuto == null ? " (RDC.auto 없음)" : "")
-                    + (condBpm == null || fSpeed == null ? " (곡 BPM을 못 읽음: 비트 패턴 꺼짐)" : ""));
+                    + (condBpm == null || fSpeed == null ? " (곡 BPM을 못 읽음: 비트 패턴·각도 트릴 꺼짐)" : ""));
             }
             catch (Exception e)
             {

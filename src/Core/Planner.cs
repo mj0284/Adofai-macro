@@ -47,6 +47,7 @@ namespace TabeopMacro.Core
             if (plan.Cycle) parts.Insert(0, "순환 방식(최대 " + plan.MaxTier + "키)");
             if (plan.Rolls > 0) parts.Add("동타+1키 롤 " + plan.Rolls);
             if (plan.Bursts > 0) parts.Add("질주 묶음 " + plan.Bursts);
+            if (plan.Trills > 0) parts.Add("트릴 " + plan.Trills);
             if (plan.PatternPairs > 0)
             {
                 var use = new List<string>();

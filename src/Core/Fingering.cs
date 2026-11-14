@@ -28,6 +28,8 @@ namespace TabeopMacro.Core
         const int ZoneBase = 2000000;         // 4키기반 구간 번호 (Note.Section)
         const int BurstBase = 3000000;        // 질주 묶음 번호 (Note.Section)
         const int BurstRollBase = 4000000;    // 질주 묶음 안 같은 손 롤의 RollId
+        const int TrillBase = 5000000;        // 각도 트릴 번호 (Note.Section)
+        const int TrillRollBase = 6000000;    // 트릴 안 같은 손 롤의 RollId
 
         sealed class Unit { public int Start, Count; public double Time; }
 
@@ -60,6 +62,15 @@ namespace TabeopMacro.Core
             for (int i = 0; i < bursts.Count; i++) burstAt[bursts[i].A] = i;
             var inBurst = new bool[units.Count];
             foreach (Burst bu in bursts) for (int u = bu.A; u <= bu.B; u++) inBurst[u] = true;
+            // 각도 트릴 (2키기반으로 어려운, 꺾인 각도로 공이 도는 빠른 홑음 연타)
+            List<TrillRun> trills = o.Trills ? FindTrills(units, notes, o, four, inBurst) : new List<TrillRun>();
+            var trillAt = new int[units.Count];
+            for (int u = 0; u < units.Count; u++) trillAt[u] = -1;
+            for (int i = 0; i < trills.Count; i++)
+            {
+                trillAt[trills[i].A] = i;
+                for (int u = trills[i].A; u <= trills[i].B; u++) inBurst[u] = true;
+            }
 
             int lastHand = -1;                 // 직전 동작의 손 (2키기반은 동작마다 손을 번갈아)
             int lastChordHand = -1;            // 동타끼리는 구간이 끊겨도 0.4초 안이면 손을 번갈아 (오 4 → 왼 4)
@@ -96,6 +107,17 @@ namespace TabeopMacro.Core
                     for (int k = bu.A; k <= bu.B; k++) { Note x = notes[units[k].Start]; handAt[x.Hand] = Math.Max(handAt[x.Hand], x.Time); }
                     lastHand = notes[units[bu.B].Start].Hand;
                     u = bu.B + 1;
+                    continue;
+                }
+
+                // a') 각도 트릴: 박에 맞춰 3음/4음씩 묶고 빠르기로 키 수 (사용자 규칙 2.9.2)
+                if (trillAt[u] >= 0)
+                {
+                    TrillRun tr = trills[trillAt[u]];
+                    AssignTrill(notes, units, tr, layout, o, st, plan, main, handAt);
+                    for (int k = tr.A; k <= tr.B; k++) { Note x = notes[units[k].Start]; handAt[x.Hand] = Math.Max(handAt[x.Hand], x.Time); }
+                    lastHand = notes[units[tr.B].Start].Hand;
+                    u = tr.B + 1;
                     continue;
                 }
 
@@ -280,11 +302,19 @@ namespace TabeopMacro.Core
             }
             int main = layout.Inner[o.MainHand].Count > 0 ? o.MainHand : 1 - o.MainHand;
             var st = new State(layout, o);
+            var taken = new bool[units.Count];
             foreach (Burst bu in FindBursts(units, notes, o, fast))
             {
                 AssignBurst(notes, units, bu, layout, o, st, plan, main);
-                for (int k = bu.A; k <= bu.B; k++) done[units[k].Start] = true;
+                for (int k = bu.A; k <= bu.B; k++) { done[units[k].Start] = true; taken[k] = true; }
             }
+            // 각도 트릴도 타법 방식과 같은 규칙 (사용자 규칙 2.9.2)
+            if (o.Trills)
+                foreach (TrillRun tr in FindTrills(units, notes, o, fast, taken))
+                {
+                    AssignTrill(notes, units, tr, layout, o, st, plan, main, null);
+                    for (int k = tr.A; k <= tr.B; k++) done[units[k].Start] = true;
+                }
             return done;
         }
 
@@ -301,9 +331,11 @@ namespace TabeopMacro.Core
                 int n = e - k + 1;
                 double before = k > 0 ? units[k].Time - units[k - 1].Time : double.PositiveInfinity;
                 double after = e + 1 < c ? units[e + 1].Time - units[e].Time : double.PositiveInfinity;
-                bool hard = false, hold = false;
+                bool hard = false, hold = false, angled = false;
                 for (int q = k; q <= e; q++) { hard |= four[q]; hold |= notes[units[q].Start].IsHold; }
-                if (n >= 3 && n <= 8 && g < o.FingerSec && before >= g * 1.4 && after >= g * 1.4 && hard && !hold)
+                // 질주는 일직선(180°)으로 이어지는 연타 (사용자 규칙 2.9.2). 꺾인 각도로 공이 돌면 트릴이다. 각도를 모르면 질주로 본다
+                for (int q = k + 1; q <= e && o.Trills; q++) angled |= Angled(notes[units[q].Start]);
+                if (n >= 3 && n <= 8 && g < o.FingerSec && before >= g * 1.4 && after >= g * 1.4 && hard && !hold && !angled)
                 {
                     list.Add(new Burst { A = k, B = e });
                     k = e + 1;
@@ -436,6 +468,149 @@ namespace TabeopMacro.Core
                 prevHand = hand;
             }
             plan.MaxTier = Math.Max(plan.MaxTier, 4);
+        }
+
+        // ---- 각도 트릴 (사용자 규칙 2.9.2) ----
+        //  트릴 = 꺾인 각도(90°·45°·30°·60° …)로 공이 돌면서 같은 간격으로 이어지는 빠른 홑음 연타 (3개 이상, 2키기반으로 어려운 곳).
+        //  일직선(180°)은 질주, 동타는 동타 규칙이라 섞지 않는다 (동타·홀드가 나오면 트릴이 끊긴다).
+        //  박 나눔으로 3음(셋잇단 계열: 12·24·48·96비트)과 4음(그 밖. 박을 모르면 4음)으로 나눠 박에 맞춰 묶고,
+        //  묶음 하나를 질주 3연타 / 4연타처럼 친다. 빠르기(손가락 회복)에 따라
+        //   3음: 3키(왼 검지 → 오 중·검) → 6키(묶음마다 손 바꿔 약중검) → 12키(오 소약중 / 왼 소약중 / 오 검·엄지2 / 왼 검·엄지2)
+        //   4음: 4키(오 중·검 → 왼 중·검) → 8키(묶음마다 손 바꿔 소약중검) → 16키(손가락 4 / 엄지·손날 4)
+        //  묶음 차례는 박에 붙인다 (박의 짝수 번째 묶음이 오른손 차례). 한 키씩 각자 타일 시각에, 같은 손이 이어 치는 음은 롤.
+        //  짝 타법(24·32비트 동타 모양)은 쓰지 않는다. 묶음마다 손을 바꿔도 손속이 못 따라가면(사람 손 밖) 예전처럼 동시입력.
+        sealed class TrillRun { public int A, B, Size, Level, Class; public bool OnBeat; }
+
+        // 앞 타일에서 꺾여 들어온 음 (일직선·미드스핀·각도 모름이 아님)
+        static bool Angled(Note n) { return !double.IsNaN(n.Angle) && n.Angle > 0.5 && Math.Abs(n.Angle - 180) > 3; }
+
+        static bool Single(List<Unit> units, List<Note> notes, bool[] taken, int k)
+        {
+            return units[k].Count == 1 && !taken[k] && !notes[units[k].Start].IsHold;
+        }
+
+        static List<TrillRun> FindTrills(List<Unit> units, List<Note> notes, FingerOptions o, bool[] eligible, bool[] taken)
+        {
+            var list = new List<TrillRun>();
+            int c = units.Count;
+            for (int k = 0; k + 2 < c;)
+            {
+                if (!Single(units, notes, taken, k) || !Single(units, notes, taken, k + 1) || !Angled(notes[units[k + 1].Start])) { k++; continue; }
+                double g = units[k + 1].Time - units[k].Time;
+                int e = k + 1;
+                while (e + 1 < c && Single(units, notes, taken, e + 1) && Angled(notes[units[e + 1].Start])
+                    && Math.Abs((units[e + 1].Time - units[e].Time) / g - 1) <= 0.12) e++;
+                bool hot = false;
+                for (int q = k; q <= e; q++) hot |= eligible[q];
+                TrillRun tr = e - k + 1 >= 3 && g > 1e-6 && g < o.FingerSec && hot ? MakeTrill(units, notes, o, k, e, g) : null;
+                if (tr != null) { list.Add(tr); k = e + 1; }
+                else k++;
+            }
+            return list;
+        }
+
+        static TrillRun MakeTrill(List<Unit> units, List<Note> notes, FingerOptions o, int a, int b, double g)
+        {
+            int cls = Patterns.Snap(notes[units[a + 1].Start].Beat - notes[units[a].Start].Beat);
+            bool onBeat = cls > 0;
+            for (int q = a; q <= b && onBeat; q++) if (double.IsNaN(notes[units[q].Start].Beat)) onBeat = false;
+            int size = onBeat && cls % 3 == 0 ? 3 : 4;
+            // 같은 키는 3·4키면 묶음마다, 6·8키면 두 묶음마다, 12·16키면 네 묶음마다 돌아온다
+            double period = size * g;
+            int level = period >= o.RecoveryOf(Role.Middle) ? 0
+                : 2 * period >= o.RecoveryOf(size == 3 ? Role.Ring : Role.Pinky) ? 1 : 2;
+            // 묶음마다 손을 바꾸면 한 손의 롤 끝에서 다음 롤 머리까지 (size+1)음. 손속이 못 따라가면 트릴로 치지 않는다
+            if (level > 0 && (size + 1) * g < o.HandSec - 1e-9) return null;
+            return new TrillRun { A = a, B = b, Size = size, Level = level, Class = cls, OnBeat = onBeat };
+        }
+
+        // handAt: 손마다 마지막 동작 시각 (순환 방식은 null)
+        static void AssignTrill(List<Note> notes, List<Unit> units, TrillRun tr, Layout layout, FingerOptions o, State st, Plan plan, int main, double[] handAt)
+        {
+            int size = tr.Size;
+            // 트릴 첫 음을 칠 손이 손속상 아직 못 치고(바로 앞 동타 등) 반대 손은 칠 수 있으면 트릴 전체의 손 차례를 한 칸 민다
+            // (6키부터는 묶음 차례, 4키는 묶음 안 두 손 자리). 3키(왼1 오2)는 그대로
+            int flipIdx = 0, flipPos = 0;
+            if (handAt != null)
+            {
+                long s0 = TrillStep(notes[units[tr.A].Start], tr, 0);
+                long g0 = FloorDiv(s0, size);
+                List<int> k0 = TrillKeys(layout, tr, (int)(((g0 % 4) + 4) % 4), size, main, o);
+                int p0 = (int)(s0 - g0 * size);
+                double t0 = units[tr.A].Time;
+                if (p0 < k0.Count)
+                {
+                    int h0 = layout.Hand[k0[p0]];
+                    bool busy = t0 - handAt[h0] < o.HandSecOf(h0) - 1e-9, otherFree = t0 - handAt[1 - h0] >= o.HandSecOf(1 - h0) - 1e-9;
+                    if (busy && otherFree && layout.Inner[1 - h0].Count > 0)
+                    {
+                        if (tr.Level > 0) flipIdx = 1;
+                        else if (size == 4) flipPos = 2;
+                    }
+                }
+            }
+            int tier = size * (tr.Level == 0 ? 1 : tr.Level == 1 ? 2 : 4);
+            string name = "트릴 " + size + "음 " + tier + "키";
+            int sec = TrillBase + tr.A;
+            var keysOf = new Dictionary<int, List<int>>();
+            int prevHand = -1, runId = -1;
+            plan.Trills++;
+            for (int k = tr.A; k <= tr.B; k++)
+            {
+                Note note = notes[units[k].Start];
+                // 박에 맞춘 자리: 박 칸 번호 → 묶음 번호와 묶음 안 자리 (박을 모르면 트릴 첫 음부터 센다)
+                long s = TrillStep(note, tr, k - tr.A);
+                long grp = FloorDiv(s, size);
+                int pos = (int)((s - grp * size + flipPos) % size);
+                int idx = (int)(((grp + flipIdx) % 4 + 4) % 4);
+                List<int> keys;
+                if (!keysOf.TryGetValue(idx, out keys)) keysOf[idx] = keys = TrillKeys(layout, tr, idx, size, main, o);
+                int want = pos < keys.Count ? keys[pos] : -1;
+                var pref = new List<int>();
+                if (want >= 0) pref.Add(want);
+                int h = want >= 0 ? layout.Hand[want] : main;
+                foreach (int s2 in keys) if (!pref.Contains(s2) && layout.Hand[s2] == h) pref.Add(s2);
+                foreach (int s2 in layout.ByPriority[h]) if (!pref.Contains(s2)) pref.Add(s2);
+                foreach (int s2 in layout.ByPriority[1 - h]) if (!pref.Contains(s2)) pref.Add(s2);
+                int slot = st.Pick(pref, note, plan, false);
+                Propose(note, slot, layout);
+                int hand = layout.Hand[slot];
+                note.Tier = tier;
+                note.Section = sec;
+                note.Burst = true;
+                note.Trill = true;
+                note.Label = name + " · " + Patterns.HandName(hand) + " " + Patterns.RoleName(layout.Roles[slot]);
+                // 같은 손이 이어 치는 음은 롤 (손속 제한 없이 같은 손)
+                if (hand == prevHand)
+                {
+                    Note prev = notes[units[k - 1].Start];
+                    if (runId < 0) { runId = TrillRollBase + units[k - 1].Start; prev.RollId = runId; }
+                    note.RollId = runId;
+                    note.RollTail = true;
+                }
+                else runId = -1;
+                prevHand = hand;
+            }
+            plan.MaxTier = Math.Max(plan.MaxTier, tier);
+        }
+
+        static long TrillStep(Note note, TrillRun tr, int k)
+        {
+            return tr.OnBeat ? (long)Math.Round(note.Beat * tr.Class / 4.0) : k;
+        }
+
+        // 트릴 묶음 하나의 키 = 질주 3연타 / 4연타의 그 빠르기 키
+        static List<int> TrillKeys(Layout layout, TrillRun tr, int idx, int size, int main, FingerOptions o)
+        {
+            string unused;
+            return BurstKeys(layout, new Burst { Level = tr.Level, Index = idx }, size, main, o.Style, out unused);
+        }
+
+        static long FloorDiv(long a, long b)
+        {
+            long q = a / b;
+            if (a % b != 0 && (a < 0) != (b < 0)) q--;
+            return q;
         }
 
         // ---- 2키기반으로 어려운 곳 ----
