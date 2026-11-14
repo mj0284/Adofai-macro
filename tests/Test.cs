@@ -786,6 +786,27 @@ static class Test
             CheckRest(p, o, name);
             Console.WriteLine("  16분 동타 연속: " + Motions(p, 1, 6));
         }
+
+        // 4. 피포피포 4.30초: 느린 동타+1키(2키기반) 바로 뒤 16분 5연타 → 질주 5연타는 그대로 오 약중검 → 왼 중검
+        //    (사용자 확인 2026-11-14: "4키 + 추가는 오른손 약지, 이어지면 오3 왼2 반복", 6·7·8연타도 그대로)
+        {
+            string pat = "PSPPSPPPPSPPSPPPPSPPSPPPPSPPSPP";   // 1.0 ~ 16.0박
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < pat.Length; k++) { double t = 1 + k * 0.5; beats.Add(t); if (pat[k] == 'P') beats.Add(t + 1.0 / 12); }
+            int first = beats.Count;   // 5연타 첫 음의 노트 번호 (0박 홑음이 노트 0)
+            for (int k = 0; k < 5; k++) beats.Add(16.5 + k * 0.25);
+            beats.Add(18.5); beats.Add(18.5 + 1.0 / 12); beats.Add(19.0);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            string name = "피포피포 4.30초 5연타";
+            Validate(p, beats.Count, o, name);
+            Check(Math.Abs(p.Notes[first].Time - 4.304) < 0.001, name + " 시각 " + p.Notes[first].Time.ToString("F3"));
+            Check(p.Bursts == 1, name + " 질주 묶음 " + p.Bursts);
+            string keys = string.Join(" ", Enumerable.Range(first, 5).Select(i => L.Label[p.Notes[i].Slot]));
+            Check(keys == "BS = P 2 E", name + ": " + keys + " (기대 BS = P 2 E = 오 약중검 → 왼 중검)");
+            Check(p.Notes.Take(first).All(x => x.Tier <= 2), name + ": 앞 구간은 2키기반");
+            CheckRest(p, o, name);
+            Console.WriteLine("  4.30초 5연타: " + Motions(p, p.Notes[first - 2].Strike, 5));
+        }
     }
 
     // 다른 모드(KeyboardChatterBlocker)의 키 제한: 허용 목록에 없는 키를 배치에서 찾아낸다
