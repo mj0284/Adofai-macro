@@ -33,6 +33,13 @@ namespace TabeopMacro.Core
                 beat[i + 1] = bpm > 0 ? beat[i] + (tiles[i + 1].EntryTime - tiles[i].EntryTime) * bpm / 60.0 : double.NaN;
             }
 
+            // 공이 도는 각도: 타일 i-1에서 i까지 = 시간 × 그 타일 BPM(기본 BPM × 속도) / 60 × 180° (한 박 = 180° = 일직선).
+            // 90°·45°·30° … 는 꺾여서 공이 도는 타일 (트릴), 180°는 일직선 (질주). 미드스핀은 0°, 홀드·쉼은 더 크다.
+            var angle = new double[n];
+            for (int i = 0; i < n; i++) angle[i] = double.NaN;
+            for (int i = 1; i < n; i++)
+                if (tiles[i - 1].Bpm > 0) angle[i] = (tiles[i].EntryTime - tiles[i - 1].EntryTime) * tiles[i - 1].Bpm / 60.0 * 180.0;
+
             for (int i = 1; i < n; i++)
             {
                 double time = tiles[i].EntryTime / pitch;
@@ -47,7 +54,7 @@ namespace TabeopMacro.Core
                 if (count == 0) continue;
 
                 int holdTile = HoldStartedBy(tiles, i);
-                for (int t = 0; t < count; t++) notes.Add(new Note { Time = time, Tile = i, Beat = beat[i] });
+                for (int t = 0; t < count; t++) notes.Add(new Note { Time = time, Tile = i, Beat = beat[i], Angle = angle[i] });
 
                 if (holdTile >= 0)
                 {

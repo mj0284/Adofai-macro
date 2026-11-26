@@ -35,7 +35,9 @@ namespace TabeopMacro.Core
         public int Sync = -1;        // 떼는 시각을 맞춘 손 묶음 번호 (4·6·8키 구간 레인 정렬). 없으면 -1
         public int RollId = -1;      // 빠른 동타+1키 롤 번호 (한 손이 약지+중지 동타 → 검지 1키). 없으면 -1
         public bool RollTail;        // 롤의 마지막 1키 (동타를 친 손이 그대로 친다)
-        public bool Burst;           // 일직선 질주 묶음의 음 (사용자 규칙 2.9: 묶음 크기·빠르기로 키 수, 손마다 밖→안, 레인 정렬)
+        public bool Burst;           // 질주식 묶음의 음: 일직선 질주(2.9) 또는 트릴(2.9.2). 묶음 크기·빠르기로 키 수, 손마다 밖→안, 레인 정렬
+        public bool Trill;           // 각도 트릴의 음 (사용자 규칙 2.9.2: 꺾인 각도로 공이 도는 빠른 연타, 3음 = 3·6·12키 / 4음 = 4·8·16키)
+        public double Angle = double.NaN; // 앞 타일에서 이 타일까지 공이 도는 각도(도). 180 = 일직선, 90·45·30 … = 꺾임. 모르면 NaN
         public string Label = "";    // 오버레이에 보여 줄 타법 이름
         public bool IsHold { get { return Release >= 0; } }
     }
@@ -74,7 +76,7 @@ namespace TabeopMacro.Core
         public int Holds, Chords, MaxTier, Repairs;
         public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
         public double MaxErrorMs;
-        public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts;
+        public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
         public string Summary = "";
         public bool Cycle;   // 순환 방식으로 만든 계획
@@ -113,13 +115,19 @@ namespace TabeopMacro.Core
         public double FingerSecOf(int h) { return FingerRatio > 0 ? HandSecOf(h) * FingerRatio : fingerSec; }
         public double ChordGapSec = 0.012;
         public double ChordSpanSec = 0.035;
+        // 타법상 동타로 보는 좁은 짝 (사용자 규칙 2.9.2): ChordGapSec보다 벌어져도 이 간격 이하이고 앞뒤 간격의 1/4 이하면
+        // 한 동타(한 손 검지+중지)로 친다. 누르는 시각은 각자 타일 시각 그대로 (피포피포 230 BPM의 1/12박 = 21.7ms 짝)
+        public double NarrowChordSec = 0.025;
         public double TapSec = 0.060;     // 키를 누르고 있는 시간
         public double OffsetSec = 0;      // + 면 늦게
         public double LeftBpm = 1120;     // 왼손 손속: 한 손이 누를 수 있는 최대 빠르기 (동작/분)
         public double RightBpm = 1120;    // 오른손 손속
         public double SimulErrorSec = 0.015; // 동시입력으로 묶을 때 허용하는 판정 오차
         public bool HumanFingers = true;  // 사람 손가락 모델 (손가락마다 회복·누름 시간이 다름)
-        public bool BeatPatterns = true;  // 24·32·48·64비트 짝 타법
+        public bool BeatPatterns = true;  // 24·32·48·64비트 짝 타법 (일직선이나 각도를 모르는 연타에만. 각도 트릴은 트릴 규칙)
+        // 각도 트릴 규칙 (사용자 규칙 2.9.2): 꺾인 각도로 공이 도는 빠른 홑음 연타는 박 나눔으로 3음/4음씩 묶어 질주처럼 3·6·12 / 4·8·16키.
+        // 끄면 각도와 상관없이 예전처럼 (짝 타법·4구간 흐름을 따로 검사하는 테스트용, 설정 창에는 없음)
+        public bool Trills = true;
         public bool PairExact = false;    // 짝을 각 타일 시각 그대로 (끄면 한 순간에 동타)
         public bool SyncRelease = true;   // 4·6·8키 구간: 손마다 키를 다른 시각에 눌러도 같은 시각에 뗀다 (키뷰어 레인 정렬)
 
