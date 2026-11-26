@@ -9,18 +9,11 @@ namespace TabeopMacro.Core
         {
             var plan = new Plan();
             plan.Notes = PressBuilder.Build(tiles, pitch, multitapHitOnce);
-            if (o.Mode == InputMode.Cycle)
-            {
-                // 순환 방식: 타일마다 키 하나를 타일 시각 그대로 (손속 제한·동시입력·비트 짝 없음)
-                Cycle.Assign(plan.Notes, layout, o, plan);
-                plan.Events = BuildEvents(plan, layout, o);
-                Summarize(plan);
-                return plan;
-            }
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
             Strikes.AssignKeys(plan.Notes, layout, o, plan); // 묶음마다 실제 키
+            FixLoneThumbs(plan, layout, o);                  // 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (사용자 규칙 3.0)
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
             return plan;
@@ -44,7 +37,6 @@ namespace TabeopMacro.Core
                 "홀드 " + plan.Holds,
                 "동타 " + plan.Chords,
             };
-            if (plan.Cycle) parts.Insert(0, "순환 방식(최대 " + plan.MaxTier + "키)");
             if (plan.Rolls > 0) parts.Add("동타+1키 롤 " + plan.Rolls);
             if (plan.Bursts > 0) parts.Add("질주 묶음 " + plan.Bursts);
             if (plan.Trills > 0) parts.Add("트릴 " + plan.Trills);
@@ -56,7 +48,8 @@ namespace TabeopMacro.Core
             }
             if (plan.Simul > 0) parts.Add("한 손 묶음 " + plan.Simul + "번(최대 " + plan.MaxStrike + "키" + (plan.MaxRounds > 1 ? ", 재입력 ×" + plan.MaxRounds : "") + ")");
             if (plan.ThumbStrikes + plan.PalmStrikes > 0) parts.Add("엄지 " + plan.ThumbStrikes + " · 손날 " + plan.PalmStrikes);
-            if (plan.SyncedGroups > 0) parts.Add("레인 정렬 " + plan.SyncedGroups + "묶음");
+            if (plan.SyncedGroups > 0) parts.Add("와이퍼 " + plan.SyncedGroups + "묶음");
+            if (plan.LoneThumbFixes > 0) parts.Add("혼자 쓰던 엄지·손날 → 손가락 " + plan.LoneThumbFixes);
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
             if (plan.CapBroken > 0) parts.Add("손 속도 초과 " + plan.CapBroken);
             if (plan.Repairs > 0) parts.Add("키 부족 " + plan.Repairs);
@@ -91,7 +84,7 @@ namespace TabeopMacro.Core
                 int j = i + 1;
                 while (j < notes.Count && notes[j].Time - notes[j - 1].Time <= o.SimulGapSec + 1e-9) j++;
                 // 한 순간에 누르면 양 끝이 폭의 절반만큼 어긋나므로 폭은 33ms까지 (XPerfect ±16.67ms 안)
-                bool chord = j - i > 1 && !plan.Cycle && notes[j - 1].Time - notes[i].Time <= Math.Min(o.ChordSpanSec, 0.033) + 1e-9;
+                bool chord = j - i > 1 && notes[j - 1].Time - notes[i].Time <= Math.Min(o.ChordSpanSec, 0.033) + 1e-9;
                 if (chord)
                 {
                     // 같은 키가 두 번 들어 있으면 한 순간에 누를 수 없다 → 각자 제 시각
@@ -140,8 +133,8 @@ namespace TabeopMacro.Core
                 // (재입력이 있는 타격은 채터 방지 간격 때문에 위의 회차 시각을 쓴다)
                 bool own = rounds == 1;
 
-                // 와이퍼: 안밖·밖안 롤은 처음 누른 키를 마지막에 뗀다 (계단 계열은 제외)
-                bool wiper = o.Style == RollStyle.InOut || o.Style == RollStyle.OutIn;
+                // 와이퍼: 밖안 롤은 처음 누른 키를 마지막에 뗀다
+                const bool wiper = true;
                 int lastRoundCount = 0;
                 foreach (int idx in st.Notes) if (notes[idx].Round == rounds - 1) lastRoundCount++;
                 int pos = 0;
@@ -231,9 +224,9 @@ namespace TabeopMacro.Core
             return events.ToArray();
         }
 
-        // 4·6·8키 구간의 손 묶음: 한 손이 한 주기 안에 누른 키들(같은 키가 다시 나오기 전까지)은
-        // 누르는 시각은 달라도 떼는 시각을 같게 한다 → 키뷰어 레인의 끝이 한 줄로 맞는다.
-        // 떼는 시각 = 묶음 안에서 가장 늦게 자연스럽게 떼는 시각, 단 묶음의 어떤 키도 다시 누르기 전.
+        // 손 묶음 와이퍼 (사용자 규칙 3.0, 고수 밖안 영상): 한 손이 한 주기 안에 누른 키들(같은 키가 다시 나오기 전까지)은
+        // 밖→안으로 누른 순서의 거꾸로 뗀다 (먼저 누른 바깥 키를 가장 늦게). 레인이 손마다 가운데가 맞는 피라미드가 된다.
+        // 가장 늦게 떼는 시각 = 묶음 안에서 가장 늦게 자연스럽게 떼는 시각(또는 대칭에 필요한 만큼), 단 묶음의 어떤 키도 다시 누르기 전.
         // 묶음은 타격 단위로 만든다 (한 순간에 함께 누른 키는 늘 같은 묶음). 이럴 때 묶음을 끊는다:
         //  - 그 손이 묶음에 이미 있는 키를 다시 누를 때 (한 주기 끝)
         //  - 구간이 바뀔 때, 홀드가 나올 때 (양손 모두)
@@ -262,6 +255,7 @@ namespace TabeopMacro.Core
             holdEnds.Sort();
 
             var open = new[] { new List<int>(), new List<int>() };
+            var lastRank = new[] { int.MinValue, int.MinValue };
             var handLast = new[] { double.NegativeInfinity, double.NegativeInfinity };
             int section = int.MinValue;
             var cand = new List<int>();
@@ -282,8 +276,8 @@ namespace TabeopMacro.Core
                     if (n.IsHold) hold = true;
                     if (sec == int.MinValue) sec = n.Section;
                     else if (n.Section != sec) { other = true; sec = Math.Max(sec, n.Section); }
-                    // 질주 묶음은 키 수와 상관없이 손마다 한꺼번에 뗀다 (레인 길이가 밖→안으로 짧아지게)
-                    bool ok = u.Single && !n.IsHold && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8 || n.Burst) && layout.Hand[n.Slot] == h;
+                    // 2키 이상 구간(동타·롤·4키기반·짝·질주)은 손마다 와이퍼로 뗀다. 1키(혼자 떨어진 음)는 그대로
+                    bool ok = u.Single && !n.IsHold && (n.Tier >= 2 || n.Burst) && layout.Hand[n.Slot] == h;
                     if (ok) cand.Add(i); else other = true;
                 }
 
@@ -305,30 +299,49 @@ namespace TabeopMacro.Core
                     foreach (int i in cand)
                         foreach (int j in g)
                             if (notes[j].Slot == notes[i].Slot) { repeat = true; break; }
-                    if (g.Count > 0 && (repeat || first[s] - handLast[h] > o.SplitSec))
+                    // 밖안 쓸기가 다시 바깥 손가락으로 돌아가면 새 바퀴 (한 바퀴 중간에서 묶음이 시작돼 레인이 꼬이지 않게)
+                    int minRank = int.MaxValue, maxRank = int.MinValue;
+                    foreach (int i in cand) { int r = SweepRank(layout.Roles[notes[i].Slot]); minRank = Math.Min(minRank, r); maxRank = Math.Max(maxRank, r); }
+                    bool restart = g.Count > 0 && minRank < lastRank[h];
+                    if (g.Count > 0 && (repeat || restart || first[s] - handLast[h] > o.SplitSec))
                     {
                         Close(g, plan, useOf, layout, o, holdEnds);
                         g.Clear();
                     }
                     g.AddRange(cand);
+                    lastRank[h] = maxRank;
                 }
                 if (lastOfStrike > handLast[h]) handLast[h] = lastOfStrike;
             }
             for (int k = 0; k < 2; k++) Close(open[k], plan, useOf, layout, o, holdEnds);
         }
 
+        // 밖안 쓸기 순서의 자리 (바깥 0 → 안쪽 7): 소 · 손날2 · 약 · 손날1 · 중 · 엄지2 · 엄지 · 검 (Fingering.Sweep8)
+        static int SweepRank(Role r)
+        {
+            int i = Array.IndexOf(Fingering.Sweep8, r);
+            return i < 0 ? 0 : i;
+        }
+
+        // 와이퍼에서 가장 안쪽(마지막에 누른) 키를 누르고 있는 최소 시간
+        const double WiperInnerHold = 0.012;
+
         static void Close(List<int> group, Plan plan, Use[] useOf, Layout layout, FingerOptions o, List<double> holdEnds)
         {
             if (group.Count < 2) return;
-            double natural = double.NegativeInfinity, lastDown = double.NegativeInfinity, next = double.PositiveInfinity;
+            double lastDown = double.NegativeInfinity, firstDown = double.PositiveInfinity, next = double.PositiveInfinity;
             foreach (int i in group)
             {
                 Use u = useOf[i];
-                natural = Math.Max(natural, u.Down + o.HoldOf(layout.Roles[u.Slot]));
                 lastDown = Math.Max(lastDown, u.Down);
+                firstDown = Math.Min(firstDown, u.Down);
                 next = Math.Min(next, u.NextDown);
             }
-            double up = natural;
+            double span = lastDown - firstDown;
+            // 고수 밖안 영상(16키·8키): 마지막(안쪽) 키는 누르고 50~67ms 뒤에 떼고, 앞서 누른 바깥 키일수록
+            // 누른 간격의 절반만큼씩 늦게 뗀다 (8키 누름 0·17·50·67ms → 뗌 133·133·133·167ms).
+            double h = o.TapSec, r = WiperRatio;
+            double up = lastDown + h + span * r;   // 가장 바깥(먼저 누른) 키를 떼는 시각
             if (!double.IsPositiveInfinity(next))
             {
                 // 묶음의 키를 다시 누르기 전까지 남은 시간의 40%는 비워 둔다 → 레인이 이어져 한 줄로 보이지 않는다
@@ -341,12 +354,75 @@ namespace TabeopMacro.Core
             if (lo < holdEnds.Count) up = Math.Min(up, holdEnds[lo] - 0.0005);
 
             if (up < lastDown + 0.001) return; // 다음 누름이 너무 가까우면 맞추지 않는다
+            // 시간이 모자라면 안쪽 키 누름 시간(h)부터 줄이고(WiperInnerHold까지), 그래도 모자라면 간격 비율(r)을 줄인다
+            double room = up - lastDown;
+            if (room < h + span * r - 1e-9)
+            {
+                h = Math.Max(Math.Min(WiperInnerHold, room / 2), room - span * r);
+                if (h + span * r > room) r = span > 1e-9 ? Math.Max(0, (room - h) / span) : 0;
+            }
             int id = plan.SyncedGroups++;
             foreach (int i in group)
             {
-                useOf[i].Up = up;
+                // 누른 순서의 거꾸로: 늦게 누른 안쪽 키부터 뗀다
+                useOf[i].Up = lastDown + h + (lastDown - useOf[i].Down) * r;
                 useOf[i].FixedUp = true;
                 plan.Notes[i].Sync = id;
+            }
+        }
+
+        // 와이퍼: 바깥 키를 안쪽 키보다 (누른 시간 차이 × 이 비율)만큼 늦게 뗀다 (고수 영상 약 0.5)
+        const double WiperRatio = 0.5;
+
+        // 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (사용자 규칙 3.0): 같은 손의 같은 동작(타격·롤·짝) 안에 손가락 키가 있어야 한다.
+        // 없으면 그 음을 같은 손에서 가장 오래 쉰 손가락으로 바꾼다 (같은 타격 안의 다른 키와 겹치지 않게).
+        static void FixLoneThumbs(Plan plan, Layout layout, FingerOptions o)
+        {
+            List<Note> notes = plan.Notes;
+            var fingerIn = new Dictionary<string, bool>();
+            Func<Note, List<string>> keysOf = n =>
+            {
+                var ks = new List<string>();
+                if (n.Strike >= 0) ks.Add("s" + n.Strike);
+                if (n.RollId >= 0) ks.Add("r" + n.RollId + "h" + layout.Hand[n.Slot]);
+                if (n.Group >= 0) ks.Add("g" + n.Group + "h" + layout.Hand[n.Slot]);
+                return ks;
+            };
+            foreach (Note n in notes)
+            {
+                if (n.Slot < 0 || (int)layout.Roles[n.Slot] >= 4) continue;
+                foreach (string k in keysOf(n)) fingerIn[k] = true;
+            }
+            var lastDown = new double[layout.Count];
+            for (int s = 0; s < layout.Count; s++) lastDown[s] = double.NegativeInfinity;
+            var order = new List<int>();
+            for (int i = 0; i < notes.Count; i++) order.Add(i);
+            order.Sort((a, b) => { int c = notes[a].Time.CompareTo(notes[b].Time); return c != 0 ? c : a.CompareTo(b); });
+            foreach (int i in order)
+            {
+                Note n = notes[i];
+                if (n.Slot < 0) continue;
+                if ((int)layout.Roles[n.Slot] >= 4)
+                {
+                    bool ok = false;
+                    foreach (string k in keysOf(n)) if (fingerIn.ContainsKey(k)) { ok = true; break; }
+                    if (!ok)
+                    {
+                        int h = layout.Hand[n.Slot];
+                        var taken = new HashSet<int>();
+                        if (n.Strike >= 0) foreach (int j in plan.Strikes[n.Strike].Notes) if (j != i && notes[j].Slot >= 0) taken.Add(notes[j].Slot);
+                        int best = -1;
+                        foreach (int s in layout.Inner[h])
+                            if (!taken.Contains(s) && (best < 0 || lastDown[s] < lastDown[best])) best = s;
+                        if (best >= 0)
+                        {
+                            n.Slot = best;
+                            plan.LoneThumbFixes++;
+                            foreach (string k in keysOf(n)) fingerIn[k] = true;
+                        }
+                    }
+                }
+                lastDown[n.Slot] = n.Time;
             }
         }
 

@@ -79,28 +79,26 @@ namespace TabeopMacro.Core
         public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
         public string Summary = "";
-        public bool Cycle;   // 순환 방식으로 만든 계획
+        public int LoneThumbFixes;   // 엄지·손날이 손가락 없이 혼자 눌리려던 것을 손가락으로 바꾼 수 (3.0 사용자 규칙)
         public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
     }
 
-    public enum RollStyle { InOut = 0, OutIn = 1, Stair = 2, ReverseStair = 3 }
-
-    // 입력 방식: 타법(사람 타법 규칙 + 손속 + 동시입력) / 순환(타일마다 키 하나를 타일 시각 그대로, 빠르기에 따라 2·4·8·16키)
-    public enum InputMode { Tabeop = 0, Cycle = 1 }
+    // 롤 방식. 3.0부터 밖안만 남겼다 (사용자: 밖안을 완벽하게 만든 뒤에 다른 타법을 만든다).
+    public enum RollStyle { OutIn = 1 }
 
     public sealed class FingerOptions
     {
-        public InputMode Mode = InputMode.Tabeop;
-        // 순환 방식: 입력 간격의 BPM이 이 값 이상이면 4 / 8 / 16키를 돌려 쓴다 (그 아래는 2키)
-        public double Cycle4Bpm = 2000, Cycle8Bpm = 4000, Cycle16Bpm = 8000;
+        // 2키기반 → 4키기반으로 넘어가는 타일 BPM (사용자 규칙 3.0). 동작(홑음·동타) 사이 간격이 이 BPM보다 빠른 곳만 4키기반.
+        //  기반 설정 2키기반 = 1200 (1200을 넘으면 4키기반), 4키기반 = 800 (800 이상이면 4키기반).
+        public double FourKeyBpm = 1200;
         // 같은 키를 다시 누를 수 있는 최소 간격 (누름→누름). 0이면 제한 없음(재입력을 2ms 안에 나눔).
         // 채터 방지 모드(KeyboardChatterBlocker)가 있으면 그 임계값 + 1ms를 넣는다.
         public double RepressSec = 0;
         // 한 순간에 같이 누르는 동타: 앞 음과 이 간격 이하로 붙은 음만 (눈으로 구분이 안 되는 초고속 동타, 예: Phantigma 5·6·10동타).
         // 그 밖의 음은 손 동작으로 묶였어도 각자 자기 타일 시각에 누른다 (사용자 규칙, 2.8.1)
         public double SimulGapSec = 0.005;
-        public RollStyle Style = RollStyle.InOut;
-        public int MainHand = 1;          // 0 왼손, 1 오른손
+        public RollStyle Style = RollStyle.OutIn;
+        public int MainHand = 1;          // 0 왼손, 1 오른손 (3.0부터 설정 창에는 없고 오른손 고정)
         public bool FourKeyBase = false;  // false 2키기반, true 4키기반
         // 한 손가락 최소 간격 (사용자 규칙 2.9.1: 손속에 비례).
         // FingerRatio > 0 이면 손 h의 간격 = 그 손 간격(60/손속) × FingerRatio. 구간 판정처럼 손을 모를 때는 느린 손 기준.
@@ -129,7 +127,12 @@ namespace TabeopMacro.Core
         // 끄면 각도와 상관없이 예전처럼 (짝 타법·4구간 흐름을 따로 검사하는 테스트용, 설정 창에는 없음)
         public bool Trills = true;
         public bool PairExact = false;    // 짝을 각 타일 시각 그대로 (끄면 한 순간에 동타)
-        public bool SyncRelease = true;   // 4·6·8키 구간: 손마다 키를 다른 시각에 눌러도 같은 시각에 뗀다 (키뷰어 레인 정렬)
+        // 와이퍼 떼기 (사용자 규칙 3.0, 고수 밖안 영상): 한 손이 한 바퀴 동안 밖→안으로 누른 키를 안쪽부터 뗀다.
+        // 먼저 누른 바깥 키를 가장 늦게 떼서 키뷰어 레인이 손마다 가운데가 맞는 피라미드가 된다.
+        public bool SyncRelease = true;
+
+        // 동작 사이 간격이 4키기반으로 넘어가는 간격보다 짧은지
+        public bool FourKeyGap(double gap) { return gap > 1e-9 && 60.0 / gap > FourKeyBpm * (1 + 1e-9); }
 
         // 손 h(0 왼손, 1 오른손)의 두 동작 사이 최소 간격
         public double HandSecOf(int h)

@@ -1,136 +1,120 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (2.9.2).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.0).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
+GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 커밋해서 올린다.
 
 ## 사용자가 정한 타법 규칙 (바꾸지 말 것, 바꿀 땐 먼저 물어보기)
 
-- 동시입력 시스템으로 칠 수 있는 BPM은 무한, **한 손은 1120 BPM까지** (손마다 따로 설정 가능).
+### 3.0 방향 (2026-11-26)
+- **밖안만 만든다.** "밖안을 완벽하게 개발한 뒤에 나머지 타법을 만든다". 안밖·계단·역계단, 순환 입력 방식, 주손 선택은 지웠다 (주손 = 오른손).
+- **설정은 켜기 단축키 · 키 배치 · 기반(2키기반/4키기반) · 화면 표시 · 단축키 막기만.** 세부 값은 `Settings.ToOptions()`에 고정.
+  사용자 말: "매크로는 사람이 아닌 느낌이 나야하니까 세부 설정은 빼고 2키기반 4키기반 타법 이런 설정들만 남기자".
+- **손속 양손 1200** (떨기 없음). 한 손가락 최소 간격 = 손 간격 × 2.43 = 122ms ("한 손당 움직일 수 있는 최대 속도 기반").
+- **2키기반 / 4키기반은 타일 BPM으로** (`FingerOptions.FourKeyBpm`, `FourKeyGap`, `Fingering.FourKeySpots`):
+  2키기반 설정 = 동작 사이가 1200을 넘으면 4키기반 ("2키기반일 때는 어떻게든 손속 끌어올려서 치다가 1200 넘으면 4키기반"),
+  4키기반 설정 = 800 이상이면 4키기반. 1200·800은 **타일 BPM**(곡 입력 빠르기)이다 (사용자 확인).
+  2키기반 구간은 같은 손가락을 회복의 절반까지 당겨 써서 검지로 친다. 질주·트릴·비트 짝도 4키기반 빠르기에서만.
+- **손가락 우선순위: 검지 > 중지 > 약지 > 소지 > 엄지 > 손날** (사용자 확인). 한 손 동작에 n개면 앞에서 n개(`Layout.ByPriority`, `Fingering.OneHand`),
+  누르는 순서는 밖 → 안. 4키기반 머리+꼬리는 합쳐서 나눔 (`Fingering.GroupShape/TailSize`): 1+1 중→검, 2+1 약중→검, 3+1 소약중→검, 1+2 약→중검.
+- **엄지·손날은 독립적으로 못 쓴다**: 같은 손의 같은 동작(타격·롤·짝)에 손가락이 있어야 한다. 홑음에는 안 고르고(`State.Pick fingersOnly`),
+  남으면 `Planner.FixLoneThumbs`가 손가락으로 바꾼다. `tools/Sim.cs`가 "혼자 눌린 엄지·손날" 수를 찍는다 (0이어야 함).
+- **와이퍼 떼기** (고수 영상, 사용자 확인): 한 손이 한 바퀴 동안 밖→안으로 누른 키를 안쪽부터 뗀다 (`Planner.SyncReleases/Close`).
+  마지막 키는 누르고 약 60ms 뒤, 앞 키일수록 누른 간격 × 0.5만큼 늦게. 손가락이 다시 바깥으로 돌아가면(`SweepRank`) 새 바퀴.
+- **16키 = 한 손이 8키를 다 쓸고 반대 손** (고수 영상): 소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검 (`Fingering.Sweep8`).
+  4연타 질주·4음 트릴 16키는 묶음 하나가 그 반쪽 (주손 바깥 반 → 주손 안쪽 반 → 부손 바깥 반 → 부손 안쪽 반), 64비트 16키 짝도 같은 순서.
+- 사용자는 16키 고수가 아니다. 사용자 영상은 대략적인 방향만, 고수 자료(영상·사진)가 오면 그걸 기준으로. 둘이 다르면 물어본다.
+  분석 결과는 `docs/expert-video-analysis.md`, 인터넷 자료는 `docs/tabeop-research.md` (참고용, 규칙은 이 파일이 우선).
+
+### 그 전부터 이어지는 규칙
+- 동시입력 시스템으로 칠 수 있는 BPM은 무한.
 - **"동시입력"(한 순간에 같이 누름)은 같이 눌러도 눈으로 구분이 안 되는 초고속 동타만** (2026-11-14, Phantigma 5·6·10동타처럼).
   앞 음과 `SimulGapSec`(5ms) 이하로 붙고 폭이 35ms 안인 동타만 같이 누르고, 나머지는 손 동작으로 묶여도 각자 타일 시각에 누른다
-  (`Planner.BuildEvents`의 together). 24·32비트 짝도 손가락 모양만 짝, 누르는 시각은 각자. 판정 오차를 늘리는 쪽으로 바꾸지 말 것.
-- **동타 기본은 검지+중지.** 같은 손이 0.13초 안에 다시 동타를 칠 만큼 매우 빠를 때만 중지+약지 / 검지+엄지 짝을 번갈아.
+  (`Planner.BuildEvents`의 together). 짝도 손가락 모양만 짝, 누르는 시각은 각자. 판정 오차를 늘리는 쪽으로 바꾸지 말 것.
+- **동타 기본은 검지+중지.** 같은 손이 회복 전에 다시 2동타를 치면 중검 ↔ **소약** 번갈아 (3.0, 예전 중약 ↔ 검엄). 2키기반은 회복의 절반 기준.
 - **4동타가 이어지면 "4 4"**: 오른손 4(검지·중지·약지·소지) → 왼손 4 번갈아. 0.4초 안에 이어지는 동타는 손을 번갈아.
-- **24비트 → 6키**: 오른손 약지+중지 동타 → 오른손 검지+엄지 동타 → 왼손 중지+검지. 손속 초과면 12키(엄지 2키 + 네 손가락, 양손).
-- **32비트 → 8키**(양손 중지+약지, 검지+엄지). 손속 초과면 16키(모든 손가락 + 손날 2키).
-  (24·32비트 짝 타법은 2.9.2부터 일직선이나 각도를 모르는 연타에만. 꺾인 각도 트릴은 아래 트릴 규칙, 사용자가 "트릴 방식(한 키씩)"을 골랐다)
-- **밖안 타법을 주로 쓴다** (2026-11-14). 롤 방식 기본 = 밖안. 밖안의 32비트는 손마다 **약지+중지 → 검지+엄지** (`Patterns.EightOutIn`).
+- **비트 짝 (3.0 우선순위로 다시 짬)**: 24비트 6키 = 오 소약 → 오 중검 → 왼 중검, 32비트 8키 = 손마다 소약 → 중검 (오른손 먼저),
+  손속 초과면 12키(손마다 소약 / 중·엄지2 / 엄지·검) · 16키(8키 쓸기). 일직선이나 각도를 모르는 연타에만 (꺾인 각도는 트릴).
 - **빠른 동타+1키** = 한 손이 약지+중지 동타 → 검지 1키를 밖안 롤 한 번으로, 다음 짝은 반대 손 (`오[BS =] 오[P] 왼[1 2] 왼[3]`).
-  사용자가 "동타 손 / 1키 손 따로"(오[BS =] 왼[3] 오[BS =] 왼[3])가 아니라 이 방식을 골랐다. 롤 안의 1키는 손속 제한 없이 제시간 (`Note.RollTail`, `Strike.RollTail`).
-- **빠르면 양손**: 한 손이 빠르게 몰아치지 말고 양손으로 (같은 손 연속은 두 손가락 롤만).
-- **2키기반이 기본, 어려운 곳만 4키기반** (2026-11-14). 주손가락은 검지. 2키기반 = 동작마다 손 번갈아, 홑음 검지, 동타 검지+중지.
-  "어려운 곳" = 2키기반으로 치면 같은 손가락이 회복 전에 다시 눌려야 하는 곳 (`Fingering.FourKeySpots`).
-  사용자가 알려 준 타법은 대부분 4키기반이다: 16비트 = 한 박 4구간 `오 중→검, 왼 중→검`(손마다 2개씩 롤),
-  24비트 = 동타 3구간, 32비트 = 동타 4구간. 4키기반은 `Fingering.Zone` 4구간 흐름 하나로 처리한다
-  (머리 자리 홑음 중지·2동타 약중·3동타 소약중 / 꼬리 자리 홑음 검지·2동타 검엄).
-- **동타+1키 / 3동타+1키**: 2키기반으로 칠 수 있는 빠르기면 동타 한 손 · 1키 반대 손. 4키기반 빠르기면 한 손 롤(약중 → 검 / 소약중 → 검), 짝마다 손 번갈아.
-- **좁은 짝 = 동타** (2026-11-14, 피포피포 230 BPM 1/12박 21.7ms 짝): 앞뒤 간격보다 훨씬 좁은 홑음 짝(25ms 이하, 앞뒤 간격의 1/4 이하)은
-  `ChordMs`보다 벌어져도 타법상 동타 (`Fingering.Units/NarrowJoin`, `FingerOptions.NarrowChordSec`). 누르는 시각은 각자 타일 시각 그대로.
-  그래서 느린 동타+1키(8분마다 짝·홑음)는 2키기반 = 짝 한 손 검지+중지, 홑음 반대 손 검지. 이미 동타인 덩어리에 1키를 붙이지는 않는다
-  (10.9ms 동타 + 16분 1키 같은 빠른 동타+1키는 그대로 롤).
-- **양손 동타: 정박 오른손, 엇박 왼손** (2026-11-14): 동타가 이어지면(바로 앞·뒤 동작도 0.4초 안의 동타) 박 위치로 손을 정한다
-  (`Fingering.ChainHand`, 2키기반·4키기반 모두). 박 칸 = 이웃 동타와의 박 간격(8분 = 반 박, 16분 = 1/4박), 칸의 짝수 자리(박의 앞자리) = 오른손.
-  정한 손이 손가락 회복 안에 막 움직였고 반대 손이 더 쉬었으면 반대 손. 4분 이상·셋잇단·박 모름·5동타 이상은 예전처럼 번갈아.
-- **큰 동타(5~6) 연속** (Phantigma 37~41초 6동타 71ms마다): 동타마다 손을 바꿔 한 손에 (네 손가락 + 엄지).
-- **일직선 질주** (2026-11-14, 같은 간격 3~8연타 묶음, 타법·순환 방식 모두, `Fingering.FindBursts/BurstKeys`):
-  3연타 느리면 `1 2` = 왼손(부손) 검지 1 → 오른손(주손) 중·검 2 (사용자 확인, `왼[3] 오[= P]`), 빠르면 `3 3`(묶음마다 손 바꿔 약중검), 매우 빠르면 12키.
-  4연타 4키(오 중검 왼 중검) → 8키(묶음마다 손 바꿔 소약중검) → 16키. 5 = 오 약중검 → 왼 중검("4키 + 오른손 약지 끌어치기",
-  5연타가 이어지면 오3 왼2 반복. 2026-11-14 피포피포 4.30초로 다시 물어봤을 때 사용자가 "지금 그대로"를 골랐다),
-  6 = 오3 왼3, 7 = 오4 왼3, 8 = 오4 왼4 (6~8은 같은 날 사용자가 "지금대로 둬"). 손마다 차례로 오른손 먼저,
-  손 안은 밖안이면 밖→안 (안밖이면 안→밖). 키뷰어 레인이 밖→안으로 짧아지게. 빠름 판단은 손가락 회복.
-- **각도 트릴** (2026-11-14, `Fingering.FindTrills/AssignTrill`, 타법·순환 방식 모두): 트릴 = 꺾인 각도(45°·90°·30°·60° …)로 공이 돌면서
-  같은 간격으로 이어지는 빠른 홑음 연타 (3개 이상). 사용자 말: "트릴은 공 회전이 들어가 있는 각도가 45도 90도 이런 식이라 질주랑은 구분해야 해",
-  "질주와 동타는 완전히 구분". 그래서 **질주 = 일직선(180°)**, 각도를 모르면(Bpm 0) 질주로 본다. 동타·홀드가 나오면 트릴이 끊긴다.
-  각도 = 앞 타일에서 이 타일까지 시간 × 그 타일 BPM / 60 × 180° (`Note.Angle`, `PressBuilder`). 일직선 ±3°가 아니면 꺾임.
-  박 나눔으로 3음(셋잇단 계열 12·24·48·96비트) / 4음(그 밖, 박 모름)씩 박에 맞춰 묶고, 묶음 하나를 질주 3연타·4연타 키로 친다 (사용자 답 "박 나눔으로").
-  빠르기(손가락 회복, 질주와 같은 기준): 3음 3키(왼 검 → 오 중검) → 6키(묶음마다 손 바꿔 약중검) → 12키, 4음 4키(오 중검 왼 중검) → 8키 → 16키.
-  짝 타법(동타 모양)은 안 쓴다 (사용자 선택). 묶음 차례는 박에 붙인다(박의 짝수 번째 묶음이 오른손). 트릴 첫 음의 손이 손속상 막 쳤으면
-  차례를 한 칸 민다. 묶음마다 손을 바꿔도 손속이 못 따라가면((크기+1)×간격 < 손 간격) 트릴로 치지 않고 예전처럼 동시입력.
-  트릴은 2키기반으로 어려운 곳만(순환 방식은 4키 빠르기부터). 테스트에서 짝 타법만 볼 땐 `FingerOptions.Trills = false`.
-- **3동타 여러 개**: 기본 3 3(손 번갈아). 빠르면 24비트 9키 = 오 소약중 → 오 검+엄지2 → 왼 약중검, 32비트(그 밖) 12키 = 오 소약중 → 오 검엄엄 → 왼 소약중 → 왼 검엄엄.
-- 사용자는 타법 방식과 순환 방식을 번갈아 쓴다 (게임에서 직접 바꿈). 순환 방식도 질주·손 순서 규칙을 따른다.
-- **2키기반으로 어려운데 위 4키기반 규칙에 없는 패턴이 나오면 어떻게 칠지 사용자에게 물어본다.** 사용자도 "다른 질주도 궁금하면 물어봐"라고 했다.
+  롤 안의 1키는 손속 제한 없이 제시간 (`Note.RollTail`, `Strike.RollTail`). 4키기반 빠르기일 때만.
+- **빠르면 양손**: 한 손이 빠르게 몰아치지 말고 양손으로 (같은 손 연속은 롤만).
+- 2키기반 = 동작마다 손 번갈아, 홑음 검지, 동타 중검. 4키기반 = `Fingering.Zone` 4구간 흐름 (16비트 한 박 `오 중→검, 왼 중→검`,
+  24비트 동타 3구간, 32비트 동타 4구간).
+- **동타+1키 / 3동타+1키**: 2키기반 빠르기면 동타 한 손 · 1키 반대 손. 4키기반 빠르기면 한 손 롤(약중 → 검 / 소약중 → 검), 짝마다 손 번갈아.
+- **좁은 짝 = 동타** (피포피포 230 BPM 1/12박 21.7ms 짝): 앞뒤 간격보다 훨씬 좁은 홑음 짝(25ms 이하, 앞뒤 간격의 1/4 이하)은
+  타법상 동타 (`Fingering.Units/NarrowJoin`). 누르는 시각은 각자 타일 시각 그대로.
+- **양손 동타: 정박 오른손, 엇박 왼손**: 동타가 이어지면 박 위치로 손을 정한다 (`Fingering.ChainHand`).
+- **큰 동타(5~8) 연속** (Phantigma 6동타 71ms마다): 동타마다 손을 바꿔 한 손에 (2키기반 구간에서도).
+- **일직선 질주** (같은 간격 3~8연타 묶음, `Fingering.FindBursts/BurstKeys`): 3연타 `1 2`(왼 검 → 오 중검) → `3 3` → 12키,
+  4연타 4키 → 8키(묶음마다 손 바꿔 소약중검) → 16키(한 손 8키 쓸기), 5 = 오 약중검 → 왼 중검(사용자가 "지금 그대로"),
+  6 = 오3 왼3, 7 = 오4 왼3, 8 = 오4 왼4. 손마다 차례로 오른손 먼저, 손 안은 밖→안.
+- **각도 트릴** (`Fingering.FindTrills/AssignTrill`): 꺾인 각도(45°·90°·30° …)로 도는 빠른 홑음 연타. 질주 = 일직선(180°).
+  박 나눔으로 3음/4음씩 묶어 질주 3연타·4연타 키로. 짝 타법은 안 씀.
+- **3동타 여러 개**: 기본 3 3. 빠르면 24비트 9키 = 오 소약중 → 오 검+엄지2 → 왼 약중검, 그 밖 12키 = 오 소약중 → 오 검엄엄 → 왼 소약중 → 왼 검엄엄.
+- **어려운데 위 규칙에 없는 패턴이 나오면 어떻게 칠지 사용자에게 물어본다.** 사용자가 "다른 질주도 궁금하면 물어봐"라고 했다.
 - 사용자가 말하는 "타법 겹침" = 한 손가락이 손속에 안 맞게 연달아 누름, 2키로 될 곳을 4키로 무리하게, 중지 위주, 밖안인데 역계단처럼 섞임.
-- **4·6·8키 구간은 손마다 누르는 시각은 달라도 떼는 시각은 같게** (키뷰어 레인 정렬). 다음 누름과 붙어 보이지 않게 남은 시간 40%는 비움.
 - 키 설정: 윗줄 4+4(손가락), 아랫줄 4+4(왼손 손날 손날 엄지 엄지 | 오른손 엄지 엄지 손날 손날), 키마다 버튼으로 지정.
-- 오른손·왼손 매커니즘(손마다 손속), 사람 손가락 모델(손가락마다 회복·누름 시간 배수).
-- **한 손가락 최소 간격은 손속에 비례** (2026-11-14): 그 손 간격(60/손속) × `FingerRatio` (`FingerOptions.FingerSecOf(h)`,
-  `RecoveryOf(role, hand)`). 손을 모르는 판정은 느린 손 기준 `FingerSec`. 설정은 `FingerRatio`(기본 2.43), 예전 `FingerMs`는 불러올 때 배수로 옮김.
 - TUF에서 맵을 받을 땐 버전이 여러 개면 **좋아요가 가장 많은 것**.
 
 ## 구조
 
 - `src/Core/` — 게임과 무관한 순수 계획 로직 (테스트·시뮬레이션이 이것만 컴파일)
-  - `Model.cs` TileData/Note/Strike/Plan/FingerOptions(손속, 회복·누름 배수, 키 수별 최소 간격)
-  - `KeyNames.cs` 키 이름↔VK, `Layout`(역할: 검지·중지·약지·소지·엄지1·2·손날1·2), `Layout.Parse`(빈 칸은 `-`)
+  - `Model.cs` TileData/Note/Strike/Plan/FingerOptions(손속, `FourKeyBpm`, 회복·누름 배수). `RollStyle`은 `OutIn` 하나
+  - `KeyNames.cs` 키 이름↔VK, `Layout`(역할: 검지·중지·약지·소지·엄지1·2·손날1·2 = 우선순위 순), `Layout.Parse`(빈 칸은 `-`)
   - `PressBuilder.cs` 타일 → 입력(미드스핀, 홀드는 다음 타일에서 뗌, 다중탭, 박자 위치, 공이 도는 각도 `Note.Angle`)
-  - `Fingering.cs` 동타 묶기, 2키기반(손 번갈아 검지) / 어려운 곳 찾기(`FourKeySpots`) / 4키기반 4구간 흐름(`Zone`, `PosShape`),
-    일직선 질주(`FindBursts`) / 각도 트릴(`FindTrills`),
-    손가락 회복(`State.Rested`, 회복의 절반 안에는 같은 키 안 누름), 사람 손 밖 빠르기(`FastZone`)
-  - `Patterns.cs` 24·32·48·64비트 짝 타법 (사용자 규칙, 일직선·각도 모름 연타만. 질주·트릴 음은 건너뜀)
+  - `Fingering.cs` 동타 묶기, 2키기반 / 4키기반 구간(`FourKeySpots`, 타일 BPM 기준) / 4구간 흐름(`Zone`, `TailSize`, `GroupShape`, `PosShape`),
+    일직선 질주(`FindBursts`) / 각도 트릴(`FindTrills`), 16키 쓸기(`Sweep8`), 사람 손 밖 빠르기(`FastZone`, 한 손 롤로)
+  - `Patterns.cs` 24·32·48·64비트 짝 타법
   - `Strikes.cs` 손 타격 스케줄(손속, 동시입력 오차 E), 키 배정
-  - `Planner.cs` 전체 파이프라인 + 키 이벤트 + 레인 정렬(`SyncReleases`)
-  - `Cycle.cs` 순환 입력 방식(`InputMode.Cycle`, 2.6): 타일마다 키 하나를 타일 시각 그대로, 빠르기에 따라 2·4·8·16키(셋잇단은 3·6·12키),
-    손마다 차례로 주손 먼저(2.9). 질주 묶음은 `Fingering.CycleBursts`. 사용자의 파이썬 매크로에서 가져온 방식이고 타법 규칙과는 따로 고르는 설정이다
+  - `Planner.cs` 전체 파이프라인 + 엄지·손날 단독 고치기(`FixLoneThumbs`) + 키 이벤트 + 와이퍼 떼기(`SyncReleases`)
 - `src/Game/` — 게임 연결 (리플렉션, Harmony 없음)
-  - `GameBridge.cs` scrController/scrConductor/scrFloor 읽기, `Driver.cs` 매 프레임 상태·재생·오버레이.
-    켜진 채 레벨에 들어가면 시작 전에 계획을 미리 만들고(`EnsurePlan`), 재생 중 시계는 처음 20프레임 중앙값으로 고정(`UpdateClock`)
-  - `LimiterWatch.cs` + `Core/LimiterFile.cs` 다른 모드(KeyboardChatterBlocker)의 키 제한·채터 임계값을 읽어 경고, 재입력 간격(`FingerOptions.RepressSec`) 맞춤
-  - `InputSender.cs` 입력 스레드 + SendInput, `KeyHook.cs` 저수준 키보드 훅(Alt·Win 단축키 막기, 키 지정 버튼 입력 잡기)
-- `src/Main.cs` UMM 설정 창, `src/Settings.cs` Settings.txt 저장/불러오기
-- `tests/Test.cs` 불변식 검사 (마지막 줄 `ALL OK`가 나와야 함)
-- `tools/` 맵 시뮬레이션: `parse.py`(.adofai → 타일 시각), `Sim.cs`(계획 돌려 보기), `rain.py`(키뷰어 레인 PNG)
+  - `GameBridge.cs`, `Driver.cs`(매 프레임 상태·재생·오버레이, 시작 전 계획 `EnsurePlan`, 시계 고정 `UpdateClock`)
+  - `LimiterWatch.cs` + `Core/LimiterFile.cs` KeyboardChatterBlocker 키 제한·채터 경고 (그 모드가 없으면 조용함)
+  - `InputSender.cs` 입력 스레드 + SendInput, `KeyHook.cs` 저수준 키보드 훅
+- `src/Main.cs` UMM 설정 창, `src/Settings.cs` Settings.txt (Version 5: 키 배치 · `Base` · 표시 · 단축키 막기만)
+- `tests/Test.cs` 불변식 검사 (마지막 줄 `ALL OK`). 3.0 규칙은 `ThreeZeroTests`. 예전 4키 모양 테스트는 `FourKeyBpm = 800`(4키기반 설정)으로 본다
+- `tools/` 맵 시뮬레이션: `Parse.cs`/`parse.py`(.adofai → 타일 시각), `Sim.cs`(계획 돌려 보기), `rain.py`(키뷰어 레인 PNG)
+- `docs/` 자료 조사 · 고수 영상 분석
 - `stubs/` 게임 없이 컴파일하기 위한 UnityEngine/UMM 스텁 (리눅스 build.sh 전용)
 
 ## 빌드·테스트
 
-윈도우 (게임 설치된 PC, .NET SDK 필요):
-```
-dotnet build -c Release -p:GameDir="C:\Program Files (x86)\Steam\steamapps\common\A Dance of Fire and Ice"
-dotnet run --project tests\Tests.csproj
-```
-결과 DLL은 `bin\Release\TabeopMacro.dll` → 게임 폴더 `Mods\TabeopMacro\`에 `Info.json`과 함께 넣는다.
-
-.NET SDK가 없는 윈도우 PC: 내장 컴파일러 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`(C# 5)로 빌드된다.
-모드는 `/noconfig /nostdlib+ /target:library`에 게임 `Managed`의 mscorlib·System·System.Core·netstandard·UnityEngine*·UnityModManager를 `/r:`로,
-테스트·`tools/Sim.cs`·`tools/Parse.cs`는 `/target:exe`로 `src\Core\*.cs`와 함께 컴파일한다. 그래서 소스에는 C# 6 이상 문법(튜플, `$""`, `?.`, `out var`)을 쓰지 않는다.
-파이썬이 없으면 `parse.py` 대신 `tools/Parse.cs`를 쓴다 (출력 형식 같음 + 자동 타일 칸 + 레벨 기본 BPM 칸).
-테스트·Sim은 `Console.OutputEncoding = UTF8`을 바꾸므로 PowerShell에서 같은 명령 안에서 바로 실행하면 그 뒤 출력이 사라진다.
-`cmd /c "exe > 파일"`로 따로 실행하고 다음 명령에서 파일을 읽는다.
+윈도우 (이 PC는 .NET SDK 없음): `powershell -ExecutionPolicy Bypass -File build.ps1` → `build\`에 TabeopMacro.dll·Test.exe·Sim.exe·Parse.exe,
+테스트를 돌려 `build\test.txt` 마지막 줄 `ALL OK` 확인. `-Install`이면 모드 폴더 DLL도 바꾼다(이전은 `.bak`).
+내장 csc(C# 5)라서 소스에 C# 6 이상 문법(튜플, `$""`, `?.`, `out var`)을 쓰지 않는다. 스크립트 파일은 BOM 있는 UTF-8이어야 PowerShell 5.1이 한글을 읽는다.
+테스트·Sim은 `Console.OutputEncoding = UTF8`을 바꾸므로 `cmd /c "exe > 파일"`로 실행하고 다음 명령에서 파일을 읽는다.
+Bash 도구로 Python을 돌릴 때 소스 안 `\\`가 `\` 하나로 줄어드니, C# 문자열의 백슬래시는 `chr(92)`로 넣는다.
 
 리눅스/맥 (mono): `LANG=C.UTF-8 ./build.sh` (스텁으로 빌드 + 테스트)
 
-맵 시뮬레이션:
+맵 시뮬레이션 (윈도우):
 ```
-python tools\parse.py 레벨\main.adofai tools\tiles.csv
-dotnet run --project tools\Sim.csproj -- tools\tiles.csv tools\events.csv 450 700
-python tools\rain.py tools\events.csv tools\rain.png "63:65:제목"
+build\Parse.exe 레벨\main.adofai tiles.csv
+set SETTINGS=Settings.txt 경로 & build\Sim.exe tiles.csv events.csv 450 700     (BASE=4 이면 4키기반)
 ```
-parse.py가 아는 이벤트: Twirl, SetSpeed(angleOffset 0만), Pause, Hold, 미드스핀(999). MultiPlanet·FreeRoam은 아직 모름.
+Parse가 아는 이벤트: Twirl, SetSpeed(angleOffset 0만), Pause, Hold, 미드스핀(999). pathData 형식(옛 맵), MultiPlanet·FreeRoam은 아직 모름.
+Sim 출력 줄: 타일 · 시각 · 간격 · 박 · 키 수 · 손 · 키 · 오차 · 뗌(누른 뒤 ms) · 타법 이름.
 
-## 사용자 환경 (2026-11-13 확인)
+## 사용자 환경 (2026-11-26 확인)
 
-- 사용자는 **타법 방식**(`InputMode=0`)을 쓴다. 순환 방식은 설정으로만 남겨 둔다.
-- 사용자 설정 (2026-11-14, 피포피포 신고 때 PC 세션 확인): 손속 양손 1000, 손가락 140ms → 배수 약 2.33, 롤 밖안, `ChordMs` 12.
-  (그 전엔 1140·129ms, 더 전 700은 `Settings.txt.bak-700`). 손속이 낮으면 동시입력 오차가
-  손 간격의 1/4로 올라가 XPerfect 밖 입력이 생긴다 (700이면 21.4ms). "XP가 안 뜬다"는 신고면 먼저 손속부터 본다 (930 이상이면 E ≤ 16.7ms).
-- 게임은 꺼질 때 `Settings.txt`를 메모리 값으로 다시 쓴다. 게임이 켜져 있을 때 파일을 고치면 덮어써지므로, 기본값을 바꿀 땐 `Settings.CurrentVersion`을 올리고 `Load`에서 옮긴다 (예: 4 = 밖안).
-- `Mods\KeyboardChatterBlocker.v0.1.2\Setting.json`: 키 제한 켜짐, 채터 임계값 10ms. 허용 키(비동기, VK)는
-  `Tab 1 2 3 P = Backspace \ Space C . CapsLock LCtrl RShift 한영(21) 한자(25)` + F8·F1. 이 16키가 사용자의 실제 배치다
-  (지퍼 리소스팩 `key16`: 9~12번 엄지 `Space C 한영 .`, 13~16번 손날 `CapsLock LCtrl 한자 RShift`).
-  매크로 배치는 윗줄 `Tab 1 2 3 | P = Backspace \`, 아랫줄 `LCtrl CapsLock C Space | Hangul . Hanja RShift`.
-- **"N타일에서 죽는다"는 신고는 먼저 키 제한부터 의심한다.** 허용 목록에 없는 키를 누르면 입력이 하나 빠져서 그 타일에서 죽는다.
-  확인 순서: 게임 로그의 `[TabeopMacro] 계획 생성:` 줄로 그때 쓴 방식·설정을 보고
-  (`%USERPROFILE%\AppData\LocalLow\7th Beat Games\A Dance of Fire and Ice\Player.log`, 이전 실행은 `Player-prev.log`),
-  `tools/Sim.cs`를 `SETTINGS=Settings.txt 경로`, `LIMITER=Setting.json 경로`로 돌려 "무시될 입력"의 첫 타일이 신고한 타일과 맞는지 본다.
+- 맵: `%USERPROFILE%\OneDrive\Desktop\ADOFAI\1ADOFAI CUSTOM\`, `%USERPROFILE%\OneDrive\문서\[ADOFAI CUSTOM]\[ADOFAI CUSTOM]\`, `Downloads`.
+  Parallel Universe Shifter(`Parallel_Universe_Shifter\ForPlayer.adofai`)는 고수 영상과 같은 맵 (영상 시각 + 272.5초 = 맵 시각).
+- 실제 배치: 윗줄 `Tab 1 2 3 | P = Backspace \`, 아랫줄 `LCtrl CapsLock C Space | Hangul . Hanja RShift`.
+- KeyboardChatterBlocker는 2026-11-26 기준 Mods에 없다 (키 제한 경고·채터 맞춤은 그 모드가 있을 때만). LineKeyViewer 모드(키뷰어)가 있다.
+- 게임은 꺼질 때 `Settings.txt`를 메모리 값으로 다시 쓴다. 게임이 켜져 있을 때 파일을 고치면 덮어써진다.
+  기본값을 바꿀 땐 `Settings.CurrentVersion`을 올리고 `Load`에서 옮긴다 (5 = 3.0, 2.x 세부 값은 버림. 백업 `Settings.txt.bak-2.9`).
+- **"N타일에서 죽는다"는 신고는 먼저 키 제한부터 의심한다.** 게임 로그 `[TabeopMacro] 계획 생성:` 줄
+  (`%USERPROFILE%\AppData\LocalLow\7th Beat Games\A Dance of Fire and Ice\Player.log`)과 `Sim.exe`(`SETTINGS`, `LIMITER`)로 확인.
 - Ctrl·Shift가 배치에 있으면 `KeyHook`이 레벨 안에서 그 키를 윈도우에 넘기지 않는다(게임 훅에는 먼저 넘김). 게임이 실제로 받는지는 아직 사용자 확인 전.
 
 ## 작업 습관
 
 - 규칙을 고치면 `tests/Test.cs`에 그 규칙을 검사하는 케이스를 넣고 `ALL OK` 확인.
-- 사용자가 맵을 주면 `tools/`로 그 구간을 직접 돌려 보고 키·손·오차를 확인한 뒤 고친다.
-- 버전을 올리면 `Info.json`과 `README.md`의 "N에서 바뀐 점"을 같이 고친다.
+- 사용자가 맵을 주면 `Parse.exe`·`Sim.exe`로 그 구간을 직접 돌려 보고 키·손·오차·뗌을 확인한 뒤 고친다.
+- 영상(키뷰어)을 보려면 ffmpeg이 없으니 built-in 브라우저로: 로컬 파일은 PowerShell HttpListener로 localhost에 띄우고,
+  유튜브는 그대로 열어서 `video`를 canvas에 그려 키 칸 밝기를 프레임마다 읽는다 (`docs/expert-video-analysis.md`의 방법).
+- 버전을 올리면 `Info.json`과 `README.md`의 "N에서 바뀐 점"을 같이 고치고 GitHub에 올린다.
 - 판정 창: XPerfect ±16.67ms, 엄격 Perfect ±25ms, Perfect ±30°. 오차는 동시입력 오차 E(기본 15ms, 손 간격의 1/4 이상) 안.
 - 실제 게임 동작(SkyHook 비동기 입력, 훅, SendInput)은 윈도우에서만 확인 가능 — 추측으로 단정하지 말고 사용자에게 확인 요청.

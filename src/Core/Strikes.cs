@@ -335,7 +335,10 @@ namespace TabeopMacro.Core
             // 한 음인데 제안 키가 아직 덜 쉬었으면(같은 손가락 최소 간격 미만) 같은 손의 쉰 손가락으로 바꾼다
             // (동타+1키 롤의 검지는 사용자 규칙이라 그대로 둔다)
             // (롤의 머리·꼬리는 Fingering이 회복을 보고 정했다: 머리를 검지로 바꾸면 꼬리 검지와 겹친다)
-            if (proposed != null && k == 1 && notes[members[0]].RollId < 0 && T - lastDown[proposed[0]] < o.RecoveryOf(layout.Roles[proposed[0]], layout.Hand[proposed[0]]))
+            // 2키기반 홑음은 어떻게든 손속을 끌어올려 친다 (사용자 규칙 3.0): 회복의 절반만 지났으면 그대로
+            double need = o.RecoveryOf(layout.Roles[proposed != null && k == 1 ? proposed[0] : 0], proposed != null && k == 1 ? layout.Hand[proposed[0]] : 0)
+                * (notes[members[0]].Tier <= 2 ? 0.5 : 1.0);
+            if (proposed != null && k == 1 && notes[members[0]].RollId < 0 && T - lastDown[proposed[0]] < need)
             {
                 foreach (int key in usable)
                     if ((int)layout.Roles[key] < 4 && T - lastDown[key] >= o.RecoveryOf(layout.Roles[key], layout.Hand[key])) { proposed = null; break; }
@@ -364,22 +367,26 @@ namespace TabeopMacro.Core
             foreach (int key in rested) if (keys.Count < k) keys.Add(key);
             foreach (int key in tired) if (keys.Count < k) keys.Add(key);
 
-            // 누르는 순서: 롤 방식. 두 음 묶음은 검지부터.
-            int h = layout.Hand[keys[0]];
-            bool inOut = o.Style == RollStyle.InOut || (o.Style == RollStyle.Stair && h == 1) || (o.Style == RollStyle.ReverseStair && h == 0);
-            if (keys.Count == 2) inOut = true;
-            keys.Sort((a, b) =>
+            // 엄지·손날만 남았으면 하나는 손가락으로 (사용자 규칙 3.0: 엄지·손날은 손가락과 함께만)
+            bool anyFinger = false;
+            foreach (int key in keys) if ((int)layout.Roles[key] < 4) anyFinger = true;
+            if (!anyFinger && keys.Count > 0)
             {
-                int c = Layout.SpatialRank(layout.Roles[a]).CompareTo(Layout.SpatialRank(layout.Roles[b]));
-                return inOut ? c : -c;
-            });
+                int hh = layout.Hand[keys[0]];
+                int bestF = -1;
+                foreach (int f in layout.Inner[hh]) if (!keys.Contains(f) && (bestF < 0 || lastDown[f] < lastDown[bestF])) bestF = f;
+                if (bestF >= 0) keys[keys.Count - 1] = bestF;
+            }
+            // 누르는 순서: 밖안 (바깥 손가락부터)
+            keys.Sort((a, b) => -Layout.SpatialRank(layout.Roles[a]).CompareTo(Layout.SpatialRank(layout.Roles[b])));
             return keys;
         }
 
+        // 두 음 동시입력 짝: 기본 중지+검지가 덜 쉬었으면 소지+약지 (사용자 규칙 3.0 손가락 우선순위)
         static readonly Role[][] pairShapes =
         {
-            new[] { Role.Middle, Role.Ring },
-            new[] { Role.Index, Role.Thumb1 },
+            new[] { Role.Pinky, Role.Ring },
+            new[] { Role.Middle, Role.Index },
         };
 
         // 겹친 동타 규칙: 그 손의 두 짝 중 더 오래 쉰 짝, 둘 다 쓸 수 있을 때만
@@ -388,7 +395,7 @@ namespace TabeopMacro.Core
             int ia = layout.SlotOf[hand, (int)Role.Index], ib = layout.SlotOf[hand, (int)Role.Middle];
             if (ia >= 0 && ib >= 0 && usable.Contains(ia) && usable.Contains(ib)
                 && T - lastDown[ia] >= o.RecoveryOf(Role.Index, hand) && T - lastDown[ib] >= o.RecoveryOf(Role.Middle, hand))
-                return new List<int> { ia, ib };
+                return new List<int> { ib, ia };   // 밖안: 중지 → 검지
             List<int> best = null;
             double bestRest = double.NegativeInfinity;
             foreach (Role[] shape in pairShapes)

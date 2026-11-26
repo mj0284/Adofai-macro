@@ -5,20 +5,16 @@ static class Sim { static void Main(string[] a) {
   Console.OutputEncoding = System.Text.Encoding.UTF8;
   var ci = CultureInfo.InvariantCulture;
   var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci), Auto = q.Length > 4 && q[4] == "1", SongBpm = q.Length > 5 ? double.Parse(q[5], ci) : 0 }).ToArray();
-  // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), EXACT=1 (짝을 타일 시각 그대로), MODE=cycle (순환 입력 방식),
+  // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), BASE=4 (4키기반으로),
   //            LIMITER=KeyboardChatterBlocker의 Setting.json 경로 (키 제한·채터 임계값에 걸리는 입력 찾기)
   string err; Layout L; FingerOptions o;
   string sp = Environment.GetEnvironmentVariable("SETTINGS");
-  if (!string.IsNullOrEmpty(sp)) {
-    var st0 = TabeopMacro.Settings.Load(sp);
-    L = Layout.Parse(st0.LeftKeys, st0.RightKeys, st0.LeftThumb, st0.RightThumb, st0.LeftPalm, st0.RightPalm, st0.MaxKeys, out err);
-    if (L == null) { Console.WriteLine("키 배치 오류: " + err); return; }
-    o = st0.ToOptions();
-    Console.WriteLine("설정 파일: " + string.Join(" ", L.Label) + " · " + (o.Mode == InputMode.Cycle ? "순환" : "타법") + " · 손속 왼 " + o.LeftBpm + " / 오 " + o.RightBpm + " · 롤 " + o.Style);
-  } else {
-    L = Layout.Parse("Tab 1 2 E", "P = Backspace \\", "Space C", ", .", "A Z", "Enter Delete", 16, out err);
-    o = new FingerOptions { PairExact = Environment.GetEnvironmentVariable("EXACT") == "1", Mode = Environment.GetEnvironmentVariable("MODE") == "cycle" ? InputMode.Cycle : InputMode.Tabeop };
-  }
+  var st0 = string.IsNullOrEmpty(sp) ? new TabeopMacro.Settings() : TabeopMacro.Settings.Load(sp);
+  if (Environment.GetEnvironmentVariable("BASE") == "4") st0.Base = 1;
+  L = Layout.Parse(st0.LeftKeys, st0.RightKeys, st0.LeftThumb, st0.RightThumb, st0.LeftPalm, st0.RightPalm, st0.MaxKeys, out err);
+  if (L == null) { Console.WriteLine("키 배치 오류: " + err); return; }
+  o = st0.ToOptions();
+  Console.WriteLine("설정: " + string.Join(" ", L.Label) + " · 밖안 · " + (st0.Base == 1 ? "4키기반(800)" : "2키기반(1200)") + " · 손속 " + o.LeftBpm + " · 손가락 " + (o.FingerSec * 1000).ToString("F0") + "ms");
   string lp0 = Environment.GetEnvironmentVariable("LIMITER");
   if (!string.IsNullOrEmpty(lp0)) { int cm = LimiterFile.Parse(File.ReadAllText(lp0)).ChatterMs; if (cm > 0) o.RepressSec = (cm + 1) / 1000.0; }  // 게임 안과 같게: 재입력을 채터 임계값보다 넓게
   var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -60,10 +56,18 @@ static class Sim { static void Main(string[] a) {
       st = i;
     }
   }
+  // 엄지·손날이 손가락 없이 혼자 눌린 곳 (사용자 규칙 3.0: 있으면 안 됨)
+  int lone = 0;
+  foreach (var x in n) { if ((int)L.Roles[x.Slot] < 4) continue;
+    bool ok = n.Any(y => y != x && (int)L.Roles[y.Slot] < 4 && L.Hand[y.Slot] == L.Hand[x.Slot]
+      && ((x.Strike >= 0 && y.Strike == x.Strike) || (x.RollId >= 0 && y.RollId == x.RollId) || (x.Group >= 0 && y.Group == x.Group)));
+    if (!ok) { if (lone < 3) Console.WriteLine("  혼자 눌린 엄지·손날: 타일 " + x.Tile + " " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + L.Label[x.Slot] + " " + x.Label); lone++; } }
+  Console.WriteLine("혼자 눌린 엄지·손날 " + lone);
+  var upAt = new double[n.Count]; foreach (var e in p.Events) if (!e.Down) upAt[e.Note] = e.Time;
   if (a.Length > 3) { int t0 = int.Parse(a[2]), t1 = int.Parse(a[3]);
     for (int i = 0; i < n.Count; i++) { var x = n[i]; if (x.Tile < t0 || x.Tile > t1) continue;
       double gap = i > 0 ? (x.Time - n[i-1].Time) * 1000 : 0;
-      Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + "  " + x.Label + (x.Hand >= 0 && x.Hand != L.Hand[x.Slot] ? "  [계획 " + (x.Hand == 0 ? "왼" : "오") + "]" : "")); } }
+      Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + " 뗌+" + ((upAt[i]-x.Press)*1000).ToString("F0").PadLeft(3) + "  " + x.Label + (x.Hand >= 0 && x.Hand != L.Hand[x.Slot] ? "  [계획 " + (x.Hand == 0 ? "왼" : "오") + "]" : "")); } }
   using (var f = new StreamWriter(a[1])) {
     f.WriteLine(string.Join("|", L.Label) + ";" + string.Join("|", Enumerable.Range(0, L.Count).Select(i => L.Hand[i])));
     foreach (var e in p.Events) f.WriteLine(e.Time.ToString("R", ci) + "," + e.Slot + "," + (e.Down ? 1 : 0) + "," + e.Note + "," + n[e.Note].Tier + "," + n[e.Note].Sync);

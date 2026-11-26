@@ -4,7 +4,10 @@ using System.Linq;
 
 namespace TabeopMacro.Core
 {
-    // 사용자 타법 (2.8): 2키기반이 기본이고, 2키기반으로 못 치는 곳만 4키기반으로 친다.
+    // 사용자 타법 (3.0: 밖안만). 2키기반이 기본이고, 빠른 곳만 4키기반으로 친다.
+    //  0. 3.0 규칙: 손속 양손 1200 고정. 동작 사이가 타일 BPM 1200(기반 설정 4키기반이면 800)보다 빠른 곳만 4키기반.
+    //     손가락 우선순위 검지 > 중지 > 약지 > 소지 > 엄지 > 손날 (n개가 필요하면 앞에서 n개, 누르는 순서는 밖 → 안).
+    //     엄지·손날은 혼자 쓰지 않는다 (같은 손 동작에 손가락이 있어야 함). 16키는 손마다 8키를 밖 → 안으로 쓸기.
     //  1. 동타: 12ms 이내로 붙은 입력(전체 폭 35ms 이내)은 한 덩어리. 앞뒤 간격보다 훨씬 좁은 짝(25ms 이하, 앞뒤 간격의 1/4 이하)도
     //     타법상 동타다 (2.9.2, 피포피포 21.7ms 짝). 누르는 시각은 어느 쪽이든 각자 타일 시각 그대로.
     //  2. 2키기반: 동작(홑음 또는 동타)마다 손을 번갈아 친다. 홑음은 검지(주손가락), 동타는 그 손 검지+중지
@@ -142,14 +145,16 @@ namespace TabeopMacro.Core
                 {
                     plan.Chords++;
                     int m = unit.Count;
-                    bool big = false;
+                    // 큰 동타(5~8)가 이어지면 동타마다 손을 바꿔 한 손에 (사용자 규칙, Phantigma 6동타 71ms마다)
+                    bool big = m >= 5 && m <= 8 && BigNeighbor(units, u, o.FingerSec) && layout.ByPriority[hand].Count >= m;
                     string name;
-                    List<int> slots = ChordShape(layout, hand, m, big, unit.Time, handChordAt, shapeTurn, o, out name);
+                    // 2키기반은 손속을 끌어올려 친다: 같은 손 동타 모양은 회복의 절반 안에 돌아올 때만 바꾼다
+                    List<int> slots = ChordShape(layout, hand, m, big, unit.Time, handChordAt, shapeTurn, o, out name, 0.5);
                     // 이 손의 동타 손가락이 덜 쉬었고 반대 손은 쉬었으면 반대 손 (한 손가락이 연달아 누르지 않게)
                     if (!st.AllRested(slots, unit.Time) && layout.Inner[1 - hand].Count > 0 && otherFree)
                     {
                         string name2;
-                        List<int> other = ChordShape(layout, 1 - hand, m, big, unit.Time, handChordAt, shapeTurn, o, out name2);
+                        List<int> other = ChordShape(layout, 1 - hand, m, big, unit.Time, handChordAt, shapeTurn, o, out name2, 0.5);
                         if (st.AllRested(other, unit.Time)) { hand = 1 - hand; slots = other; name = name2; }
                     }
                     if (name != null) shapeTurn[hand]++; else shapeTurn[hand] = 0;
@@ -191,7 +196,8 @@ namespace TabeopMacro.Core
                         pref.AddRange(layout.Inner[hand]);
                         pref.AddRange(layout.Inner[1 - hand]);
                     }
-                    int slot = st.Pick(pref, note, plan);
+                    // 2키기반은 어떻게든 손속을 끌어올려 검지로 친다 (사용자 규칙 3.0): 회복을 다 기다리지 않고 눌 수만 있으면 그대로
+                    int slot = st.Pick(pref, note, plan, false, true);
                     Propose(note, slot, layout);
                     note.Tier = alone ? 1 : 2;
                     note.Section = sec;
@@ -285,39 +291,6 @@ namespace TabeopMacro.Core
         //  떼는 시각은 손마다 같게 → 키뷰어 레인이 밖→안으로 짧아진다.
         sealed class Burst { public int A, B, Level, Index; }
 
-        // 순환 방식에서도 같은 질주 규칙: 4키 이상 빠르기(Cycle4Bpm 이상)의 3~8연타 묶음을 배정하고, 배정한 음을 true로 돌려준다.
-        // (Slot은 순환 방식이 직접 정한다: 여기서는 Proposed만)
-        internal static bool[] CycleBursts(List<Note> notes, Layout layout, FingerOptions o, Plan plan)
-        {
-            int n = notes.Count;
-            var done = new bool[n];
-            List<Unit> units = Units(notes, o, false);
-            var fast = new bool[units.Count];
-            for (int k = 0; k < units.Count; k++)
-            {
-                double g = double.PositiveInfinity;
-                if (k > 0) g = Math.Min(g, units[k].Time - units[k - 1].Time);
-                if (k + 1 < units.Count) g = Math.Min(g, units[k + 1].Time - units[k].Time);
-                fast[k] = g > 1e-9 && 60.0 / g * (1 + 1e-9) >= o.Cycle4Bpm;
-            }
-            int main = layout.Inner[o.MainHand].Count > 0 ? o.MainHand : 1 - o.MainHand;
-            var st = new State(layout, o);
-            var taken = new bool[units.Count];
-            foreach (Burst bu in FindBursts(units, notes, o, fast))
-            {
-                AssignBurst(notes, units, bu, layout, o, st, plan, main);
-                for (int k = bu.A; k <= bu.B; k++) { done[units[k].Start] = true; taken[k] = true; }
-            }
-            // 각도 트릴도 타법 방식과 같은 규칙 (사용자 규칙 2.9.2)
-            if (o.Trills)
-                foreach (TrillRun tr in FindTrills(units, notes, o, fast, taken))
-                {
-                    AssignTrill(notes, units, tr, layout, o, st, plan, main, null);
-                    for (int k = tr.A; k <= tr.B; k++) done[units[k].Start] = true;
-                }
-            return done;
-        }
-
         static List<Burst> FindBursts(List<Unit> units, List<Note> notes, FingerOptions o, bool[] four)
         {
             var list = new List<Burst>();
@@ -335,7 +308,8 @@ namespace TabeopMacro.Core
                 for (int q = k; q <= e; q++) { hard |= four[q]; hold |= notes[units[q].Start].IsHold; }
                 // 질주는 일직선(180°)으로 이어지는 연타 (사용자 규칙 2.9.2). 꺾인 각도로 공이 돌면 트릴이다. 각도를 모르면 질주로 본다
                 for (int q = k + 1; q <= e && o.Trills; q++) angled |= Angled(notes[units[q].Start]);
-                if (n >= 3 && n <= 8 && g < o.FingerSec && before >= g * 1.4 && after >= g * 1.4 && hard && !hold && !angled)
+                // 질주도 4키기반 빠르기(타일 BPM이 기준을 넘는 간격)인 묶음만 (사용자 규칙 3.0)
+                if (n >= 3 && n <= 8 && g < o.FingerSec && o.FourKeyGap(g) && before >= g * 1.4 && after >= g * 1.4 && hard && !hold && !angled)
                 {
                     list.Add(new Burst { A = k, B = e });
                     k = e + 1;
@@ -401,9 +375,12 @@ namespace TabeopMacro.Core
             }
             else if (size == 4)
             {
-                Role[][] groups = { new[] { Role.Index, Role.Middle, Role.Ring, Role.Pinky }, new[] { Role.Thumb1, Role.Thumb2, Role.Palm1, Role.Palm2 } };
+                // 16키 (사용자 규칙 3.0, 고수 밖안 영상): 한 손이 8키를 밖→안으로 다 쓸고 나서 반대 손
+                // (소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검). 4연타 묶음 하나가 그 반쪽이라 묶음마다 손가락이 들어간다.
+                //  묶음 차례: 주손 바깥 반 → 주손 안쪽 반 → 부손 바깥 반 → 부손 안쪽 반
                 int g = bu.Index % 4;
-                keys.AddRange(Ordered(layout, g % 2 == 0 ? main : off, groups[g / 2], style));
+                int h = g < 2 ? main : off;
+                keys.AddRange(Sweep(layout, h, g % 2 == 0 ? 0 : 4, 4));
                 name = "4연타 16키";
             }
             else
@@ -415,6 +392,17 @@ namespace TabeopMacro.Core
                 name = size + "연타 " + size + "키";
             }
             return keys;
+        }
+
+        // 16키 한 손 쓸기 순서 (사용자 규칙 3.0, 고수 밖안 영상: 소지 → 약지·손날 → 중지·손날 → 엄지 둘 → 검지)
+        internal static readonly Role[] Sweep8 = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Thumb2, Role.Thumb1, Role.Index };
+
+        // 손 h의 쓸기 순서에서 from번째부터 count개 (없는 키는 빼고)
+        internal static List<int> Sweep(Layout l, int h, int from, int count)
+        {
+            var r = new List<int>();
+            for (int i = from; i < from + count && i < Sweep8.Length; i++) { int s = l.SlotOf[h, (int)Sweep8[i]]; if (s >= 0) r.Add(s); }
+            return r;
         }
 
         // 손 h의 그 역할 키들을 롤 방식 순서로 (없는 키는 빼고)
@@ -456,6 +444,20 @@ namespace TabeopMacro.Core
                 note.Section = sec;
                 note.Burst = true;
                 note.Label = "질주 " + name + " · " + Patterns.HandName(hand) + " " + Patterns.RoleName(layout.Roles[slot]);
+                // 바로 앞 질주 묶음을 같은 손이 끝냈으면 이 묶음 첫 음도 그 롤의 이어짐 (16키: 한 손이 두 묶음을 이어 쓸기)
+                if (k == 0 && bu.A > 0)
+                {
+                    Note prev = notes[units[bu.A - 1].Start];
+                    if (prev.Burst && prev.Hand == hand && note.Time - prev.Time < o.FingerSec && !prev.IsHold && !note.IsHold)
+                    {
+                        runId = prev.RollId >= 0 ? prev.RollId : BurstRollBase + units[bu.A - 1].Start;
+                        prev.RollId = runId;
+                        note.RollId = runId;
+                        note.RollTail = true;
+                        prevHand = hand;
+                        continue;
+                    }
+                }
                 // 같은 손이 이어 치는 음은 롤 (손속 제한 없이 같은 손)
                 if (hand == prevHand)
                 {
@@ -502,7 +504,8 @@ namespace TabeopMacro.Core
                     && Math.Abs((units[e + 1].Time - units[e].Time) / g - 1) <= 0.12) e++;
                 bool hot = false;
                 for (int q = k; q <= e; q++) hot |= eligible[q];
-                TrillRun tr = e - k + 1 >= 3 && g > 1e-6 && g < o.FingerSec && hot ? MakeTrill(units, notes, o, k, e, g) : null;
+                // 트릴도 4키기반 빠르기인 연타만 (사용자 규칙 3.0)
+                TrillRun tr = e - k + 1 >= 3 && g > 1e-6 && g < o.FingerSec && o.FourKeyGap(g) && hot ? MakeTrill(units, notes, o, k, e, g) : null;
                 if (tr != null) { list.Add(tr); k = e + 1; }
                 else k++;
             }
@@ -613,32 +616,18 @@ namespace TabeopMacro.Core
             return q;
         }
 
-        // ---- 2키기반으로 어려운 곳 ----
+        // ---- 2키기반 / 4키기반 (사용자 규칙 3.0) ----
 
-        // 2키기반(동작마다 손을 번갈아)에서 같은 손가락이 다시 눌리는 간격이 회복보다 짧은 동작을 찾고,
-        // 그 동작과 바로 앞 두 동작을 4키기반으로 친다. 4키기반 사이에 혼자 낀 동작도 4키기반으로 메운다.
+        // 동작(홑음·동타) 사이 간격이 타일 BPM으로 FourKeyBpm보다 빠른 곳만 4키기반.
+        //  2키기반 설정: 1200을 넘으면 4키기반 (그 아래는 어떻게든 손속을 끌어올려 2키기반)
+        //  4키기반 설정: 800 이상이면 4키기반
+        // 빠른 간격 양쪽 동작을 4키기반으로 하고, 4키기반 사이에 혼자 낀 동작도 4키기반으로 메운다.
         static bool[] FourKeySpots(List<Unit> units, Layout layout, FingerOptions o, double split)
         {
             int c = units.Count;
-            var hard = new bool[c];
-            for (int k = 1; k < c; k++)
-            {
-                double gap = units[k].Time - units[k - 1].Time;
-                if (gap >= split) continue;
-                // 6동타부터는 양손을 다 쓴다 → 바로 다음 동작도 같은 손가락
-                if ((units[k].Count >= 6 || units[k - 1].Count >= 6) && gap < Math.Max(Rec(units[k].Count, o), Rec(units[k - 1].Count, o)))
-                    hard[k] = true;
-                if (k >= 2 && units[k - 1].Time - units[k - 2].Time < split
-                    && units[k].Time - units[k - 2].Time < Math.Max(Rec(units[k].Count, o), Rec(units[k - 2].Count, o)))
-                    hard[k] = true;
-            }
             var four = new bool[c];
-            for (int k = 0; k < c; k++)
-            {
-                if (!hard[k]) continue;
-                four[k] = four[k - 1] = true;
-                if (k >= 2 && units[k - 1].Time - units[k - 2].Time < split) four[k - 2] = true;
-            }
+            for (int k = 1; k < c; k++)
+                if (o.FourKeyGap(units[k].Time - units[k - 1].Time)) four[k] = four[k - 1] = true;
             for (int k = 1; k + 1 < c; k++)
                 if (!four[k] && four[k - 1] && four[k + 1] && units[k + 1].Time - units[k - 1].Time < split) four[k] = true;
             return four;
@@ -712,6 +701,10 @@ namespace TabeopMacro.Core
             bool chordRoll = false;
             int prevHand = lastHand, prevK = -1;
             bool prevHead = false;
+            // 머리 자리에서 미리 정한 꼬리 모양 (머리+꼬리 한 손 묶음을 손가락 우선순위로 나눔, 사용자 규칙 3.0)
+            List<int> pendingTail = null;
+            int pendingTailUnit = -1, pendingTailHand = -1;
+            string pendingTailName = null;
             for (int k = a; k <= b; k++)
             {
                 Unit unit = units[k];
@@ -719,11 +712,13 @@ namespace TabeopMacro.Core
                 double t = unit.Time;
                 chordRoll = false;
                 int pos;
+                long curA = long.MinValue;
                 if (aligned)
                 {
                     long A = (long)Math.Round(notes[unit.Start].Beat * 4);
                     if (A <= prevA) A = prevA + 1;   // 16비트보다 촘촘한 음은 다음 칸으로
                     prevA = A;
+                    curA = A;
                     pos = Mod4(A + shift);
                 }
                 else
@@ -803,13 +798,54 @@ namespace TabeopMacro.Core
                         hand = 1 - hand;
                         pos = (pos + 2) % 4;
                     }
-                    slots = PosShape(layout, hand, isHead, m, o.Style, out shape);
+                    // 머리: 바로 뒤 동작이 이 손 꼬리(롤)면 머리+꼬리를 한 손 묶음으로 보고 손가락 우선순위로 나눈다
+                    //  (1+1 = 중 → 검, 2+1 = 약중 → 검, 3+1 = 소약중 → 검, 1+2 = 약 → 중검, 2+2 = 소약 → 중검).
+                    //  꼬리가 없으면 머리 혼자 우선순위대로 (홑음 검지, 2동타 중검).
+                    int tailM = isHead ? TailSize(notes, units, k, b, aligned, curA, shift, pos, hand, cyc, roll, layout, o) : 0;
+                    List<int> headPart = null, tailPart = null;
+                    if (isHead && tailM > 0) GroupShape(layout, hand, m, tailM, out headPart, out tailPart);
+                    if (headPart != null)
+                    {
+                        slots = headPart;
+                        shape = ShapeName(layout, headPart) + (m > 1 ? " 동타" : "");
+                    }
+                    else if (!isHead && pendingTailUnit == k && pendingTailHand == hand && pendingTail != null && pendingTail.Count == m)
+                    {
+                        slots = pendingTail;
+                        shape = pendingTailName;
+                    }
+                    else if (isHead && m <= 4 && (k >= b || units[k + 1].Time - t >= o.FingerSec))
+                    {
+                        // 바로 이어지는 동작이 없는 머리는 혼자 우선순위대로 (홑음 검지, 2동타 중검, 3동타 약중검)
+                        slots = OneHand(layout, hand, m, o.Style);
+                        shape = ShapeName(layout, slots) + (m > 1 ? " 동타" : "");
+                    }
+                    else slots = PosShape(layout, hand, isHead, m, o.Style, out shape);
                     // 손가락 회복: 이 손이 덜 쉬었고, 반대 손은 손속상 칠 수 있고 같은 자리 모양이 쉬었으면 반대 손
                     if (!rollTail && !st.AllRested(slots, t) && t - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9 && layout.Inner[1 - hand].Count > 0)
                     {
                         string shape2;
-                        List<int> other = PosShape(layout, 1 - hand, isHead, m, o.Style, out shape2);
-                        if (st.AllRested(other, t)) { hand = 1 - hand; slots = other; shape = shape2; pos = (pos + 2) % 4; }
+                        List<int> other, otherTail = null;
+                        if (headPart != null)
+                        {
+                            List<int> oh;
+                            GroupShape(layout, 1 - hand, m, tailM, out oh, out otherTail);
+                            other = oh;
+                            shape2 = oh != null ? ShapeName(layout, oh) + (m > 1 ? " 동타" : "") : null;
+                        }
+                        else other = PosShape(layout, 1 - hand, isHead, m, o.Style, out shape2);
+                        if (other != null && st.AllRested(other, t))
+                        {
+                            hand = 1 - hand; slots = other; shape = shape2; pos = (pos + 2) % 4;
+                            if (headPart != null) tailPart = otherTail;
+                        }
+                    }
+                    if (tailPart != null)
+                    {
+                        pendingTail = tailPart;
+                        pendingTailUnit = k + 1;
+                        pendingTailHand = hand;
+                        pendingTailName = ShapeName(layout, tailPart) + (tailPart.Count > 1 ? " 동타" : "");
                     }
                 }
 
@@ -822,18 +858,18 @@ namespace TabeopMacro.Core
                     var pref = new List<int>();
                     for (int r = 0; r < slots.Count; r++) pref.Add(slots[(q + r) % slots.Count]);
                     // 머리 홑음의 손가락이 막혔으면 더 바깥 손가락(약지 → 소지)부터, 꼬리 손가락(검지)은 맨 뒤 (바로 뒤 꼬리가 쓴다)
+                    // 엄지·손날은 홑음에 쓰지 않는다 (사용자 규칙 3.0: 손가락과 함께만)
                     if (m == 1 && isHead)
                     {
                         List<int> pairH = HandSeq(layout, hand, 2, o.Style);
                         int partner = pairH.Count == 2 ? pairH[1] : -1;
                         for (int f = 2; f < layout.Inner[hand].Count; f++) if (!pref.Contains(layout.Inner[hand][f])) pref.Add(layout.Inner[hand][f]);
-                        foreach (int s in layout.Thumbs[hand]) if (!pref.Contains(s)) pref.Add(s);
                         if (partner >= 0 && !pref.Contains(partner)) pref.Add(partner);
                     }
-                    foreach (int s in layout.ByPriority[hand]) if (!pref.Contains(s)) pref.Add(s);
+                    foreach (int s in (m == 1 ? layout.Inner[hand] : layout.ByPriority[hand])) if (!pref.Contains(s)) pref.Add(s);
                     foreach (int s in layout.Inner[1 - hand]) if (!pref.Contains(s)) pref.Add(s);
                     // 동타는 정한 모양 그대로, 롤의 꼬리 홑음은 규칙대로 검지 (회복은 손을 고를 때 봤다)
-                    int slot = st.Pick(pref, note, plan, m == 1 && !tail);
+                    int slot = st.Pick(pref, note, plan, m == 1 && !tail, m == 1);
                     Propose(note, slot, layout);
                     note.Tier = 4;
                     note.Section = sec;
@@ -858,8 +894,10 @@ namespace TabeopMacro.Core
                     if (m == 1 && (hu.Count == 2 || hu.Count == 3))
                     {
                         plan.Rolls++;
+                        var headSlots = new List<int>();
+                        for (int q = 0; q < hu.Count; q++) if (notes[hu.Start + q].Proposed >= 0) headSlots.Add(notes[hu.Start + q].Proposed);
                         string label = (hu.Count == 2 ? "동타+1키 롤 · " : "3동타+1키 롤 · ") + Patterns.HandName(hand) + " "
-                            + (hu.Count == 2 ? "약지+중지" : "소지+약지+중지") + " → " + Patterns.RoleName(layout.Roles[notes[unit.Start].Slot >= 0 ? notes[unit.Start].Slot : notes[unit.Start].Proposed]);
+                            + ShapeName(layout, headSlots) + " → " + Patterns.RoleName(layout.Roles[notes[unit.Start].Slot >= 0 ? notes[unit.Start].Slot : notes[unit.Start].Proposed]);
                         for (int q = 0; q < hu.Count; q++) if (!notes[hu.Start + q].IsHold) notes[hu.Start + q].Label = label;
                         notes[unit.Start].Label = label;
                     }
@@ -889,8 +927,50 @@ namespace TabeopMacro.Core
             return false;
         }
 
-        // 4구간 자리의 모양. 머리: 홑음 바깥 손가락 / 2동타 약지+중지 / 3동타 소지+약지+중지.
-        // 꼬리: 홑음 안쪽 손가락 / 2동타 검지+엄지. 4동타부터는 동타 모양 그대로 (5 = +엄지 한 손, 6부터 양손).
+        // 머리 바로 뒤 동작이 이 손의 꼬리(롤)가 될지 미리 본다. 되면 꼬리 동작의 음 수(1~2), 아니면 0.
+        // (Zone에서 꼬리로 치는 조건과 같게: 같은 손 다음 자리, 한 손가락 간격 안, 홀드 없음, 동타가 이어지는 곳은 동타 규칙)
+        static int TailSize(List<Note> notes, List<Unit> units, int k, int b, bool aligned, long curA, int shift, int pos, int hand,
+            List<int> cyc, bool[] roll, Layout layout, FingerOptions o)
+        {
+            if (k >= b) return 0;
+            Unit cur = units[k], nx = units[k + 1];
+            if (cur.Count > 3 || nx.Count > 2) return 0;
+            if (nx.Time - cur.Time >= o.FingerSec) return 0;
+            if (AnyHold(notes, cur) || AnyHold(notes, nx)) return 0;
+            if (nx.Count >= 2 && (roll[k + 1] || ChordChain(units, k + 1, k, b))) return 0;
+            int nextPos;
+            if (aligned)
+            {
+                long an = (long)Math.Round(notes[nx.Start].Beat * 4);
+                if (an <= curA) an = curA + 1;
+                if (an != curA + 1) return 0;
+                nextPos = Mod4(an + shift);
+            }
+            else nextPos = (pos + 1) % 4;
+            if (nextPos % 2 != 1 || layout.Hand[cyc[nextPos]] != hand) return 0;
+            return nx.Count;
+        }
+
+        // 머리+꼬리 한 손 묶음: 우선순위(검 > 중 > 약 > 소 > 엄지 > 손날)로 손가락을 고르고 밖→안 순서로 놓아
+        // 바깥 mHead개를 머리, 안쪽 mTail개를 꼬리로 (사용자 규칙 3.0, 고수 밖안 영상의 "약 → 중검", "소약 → 중검")
+        static void GroupShape(Layout layout, int hand, int mHead, int mTail, out List<int> head, out List<int> tail)
+        {
+            head = tail = null;
+            List<int> all = OneHand(layout, hand, mHead + mTail, RollStyle.OutIn);
+            if (all.Count < mHead + mTail) return;
+            head = all.GetRange(0, mHead);
+            tail = all.GetRange(mHead, mTail);
+        }
+
+        static string ShapeName(Layout layout, List<int> slots)
+        {
+            var names = new List<string>();
+            foreach (int s in slots) names.Add(Patterns.RoleName(layout.Roles[s]));
+            return string.Join("+", names.ToArray());
+        }
+
+        // 4구간 자리의 모양 (바로 뒤 꼬리를 미리 못 정한 경우). 머리: 홑음 바깥 손가락 / 2동타 약지+중지 / 3동타 소지+약지+중지.
+        // 꼬리: 홑음 안쪽 손가락 / 2동타 중지+검지. 4동타부터는 동타 모양 그대로 (5 = +엄지 한 손, 6부터 양손).
         static List<int> PosShape(Layout layout, int hand, bool isHead, int m, RollStyle style, out string name)
         {
             name = null;
@@ -902,7 +982,7 @@ namespace TabeopMacro.Core
                 return new List<int> { s };
             }
             Role[] roles = null;
-            if (m == 2) roles = isHead ? new[] { Role.Ring, Role.Middle } : new[] { Role.Index, Role.Thumb1 };
+            if (m == 2) roles = isHead ? new[] { Role.Ring, Role.Middle } : new[] { Role.Middle, Role.Index };
             else if (m == 3 && isHead) roles = new[] { Role.Pinky, Role.Ring, Role.Middle };
             if (roles != null)
             {
@@ -930,6 +1010,8 @@ namespace TabeopMacro.Core
             if (cyc.Count == 0) cyc = Cycle(layout, 2, main, o.Style);
             int p = lastHand >= 0 && cyc.Count >= 2 && layout.Hand[cyc[0]] == lastHand ? cyc.Count / 2 : 0;
             string label = TierLabel(tier, o.Style);
+            int prevHand = -1, runId = -1;
+            Note prevNote = null;
             for (int k = a; k <= b; k++)
             {
                 Unit unit = units[k];
@@ -940,7 +1022,8 @@ namespace TabeopMacro.Core
                     Note note = notes[unit.Start + q];
                     var pref = new List<int>();
                     for (int r = 0; r < slots.Count; r++) pref.Add(slots[(q + r) % slots.Count]);
-                    int slot = st.Pick(pref, note, plan);
+                    // 홑음은 돌림 순서 그대로 (한 손이 밖→안으로 쓸고 반대 손): 회복을 기다리느라 순서를 바꾸지 않는다
+                    int slot = st.Pick(pref, note, plan, unit.Count > 1, unit.Count == 1);
                     Propose(note, slot, layout);
                     note.Tier = tier;
                     note.Section = sec;
@@ -949,6 +1032,17 @@ namespace TabeopMacro.Core
                     lastHand = layout.Hand[slot];
                 }
                 if (unit.Count > 1) plan.Chords++;
+                // 같은 손이 이어 치는 홑음은 롤 (손속 제한 없이 같은 손, 질주와 같게)
+                Note cur = notes[unit.Start];
+                if (unit.Count == 1 && prevNote != null && cur.Hand == prevHand && !cur.IsHold && !prevNote.IsHold && cur.Time - prevNote.Time < o.FingerSec)
+                {
+                    if (runId < 0) { runId = prevNote.RollId >= 0 ? prevNote.RollId : StreamRollBase + units[k - 1].Start; prevNote.RollId = runId; }
+                    cur.RollId = runId;
+                    cur.RollTail = true;
+                }
+                else runId = -1;
+                prevHand = unit.Count == 1 ? cur.Hand : -1;
+                prevNote = unit.Count == 1 ? cur : null;
             }
             plan.MaxTier = Math.Max(plan.MaxTier, tier);
         }
@@ -999,13 +1093,13 @@ namespace TabeopMacro.Core
         // ---- 동타 모양 ----
 
         static List<int> ChordShape(Layout layout, int hand, int m, bool big, double t, double[] handChordAt, int[] shapeTurn,
-            FingerOptions o, out string name)
+            FingerOptions o, out string name, double recFactor = 1.0)
         {
             name = null;
             if (big && layout.ByPriority[hand].Count >= m) return OneHand(layout, hand, m, o.Style);
             // 2동타 기본은 검지+중지. 같은 손 동타가 손가락이 회복되기 전에 돌아올 만큼 빠르면
-            // 중지+약지 → 검지+엄지 짝을 번갈아 (사용자 규칙)
-            if (m == 2 && t - handChordAt[hand] < o.RecoveryOf(Role.Middle, hand))
+            // 소지+약지 짝과 번갈아 (사용자 규칙 3.0 손가락 우선순위)
+            if (m == 2 && t - handChordAt[hand] < o.RecoveryOf(Role.Middle, hand) * recFactor)
             {
                 List<int> s = StackedSlots(layout, hand, shapeTurn[hand], o.Style, out name);
                 if (s != null) return s;
@@ -1040,6 +1134,8 @@ namespace TabeopMacro.Core
                 return heldUntil[s] + MinRepress <= t && t - lastDown[s] >= Math.Max(MinRepress, 0.5 * o.RecoveryOf(layout.Roles[s], layout.Hand[s]));
             }
 
+            bool Ok(int s, bool fingersOnly) { return !fingersOnly || (int)layout.Roles[s] < 4; }
+
             // 그 손가락이 회복됐는지 (사람 손가락 모델의 회복 시간)
             public bool Rested(int s, double t)
             {
@@ -1055,25 +1151,27 @@ namespace TabeopMacro.Core
             // 선호 순서에서 회복된 키 → 눌 수 있는 키 → 가장 오래 쉰 키 (rest=false면 회복은 보지 않는다)
             public int Pick(List<int> pref, Note note, Plan plan) { return Pick(pref, note, plan, true); }
 
-            public int Pick(List<int> pref, Note note, Plan plan, bool rest)
+            // fingersOnly: 혼자 치는 홑음이라 엄지·손날은 쓰지 않는다 (사용자 규칙 3.0: 엄지·손날은 손가락과 함께만)
+            public int Pick(List<int> pref, Note note, Plan plan, bool rest, bool fingersOnly = false)
             {
                 double t = note.Time;
                 int slot = -1;
-                if (rest) foreach (int s in pref) if (Rested(s, t)) { slot = s; break; }
-                if (slot < 0) foreach (int s in pref) if (Free(s, t)) { slot = s; break; }
+                if (rest) foreach (int s in pref) if (Ok(s, fingersOnly) && Rested(s, t)) { slot = s; break; }
+                if (slot < 0) foreach (int s in pref) if (Ok(s, fingersOnly) && Free(s, t)) { slot = s; break; }
                 if (slot < 0)
                 {
                     double best = double.PositiveInfinity;
                     for (int s = 0; s < layout.Count; s++)
-                        if (Free(s, t) && lastDown[s] < best) { best = lastDown[s]; slot = s; }
+                        if (Ok(s, fingersOnly) && Free(s, t) && lastDown[s] < best) { best = lastDown[s]; slot = s; }
                 }
                 if (slot < 0)
                 {
                     // 정말 없으면 가장 먼저 풀리는 키 (타임라인에서 앞 입력을 짧게 끊는다)
                     double best = double.PositiveInfinity;
                     for (int s = 0; s < layout.Count; s++)
-                        if (Math.Max(heldUntil[s], lastDown[s]) < best) { best = Math.Max(heldUntil[s], lastDown[s]); slot = s; }
+                        if (Ok(s, fingersOnly) && Math.Max(heldUntil[s], lastDown[s]) < best) { best = Math.Max(heldUntil[s], lastDown[s]); slot = s; }
                 }
+                if (slot < 0) slot = pref.Count > 0 ? pref[0] : 0;
                 lastDown[slot] = t;
                 if (note.IsHold) heldUntil[slot] = note.Release;
                 return slot;
@@ -1099,16 +1197,8 @@ namespace TabeopMacro.Core
             return best;
         }
 
-        static bool InOut(int hand, RollStyle style)
-        {
-            switch (style)
-            {
-                case RollStyle.InOut: return true;
-                case RollStyle.OutIn: return false;
-                case RollStyle.Stair: return hand == 1;          // → 방향: 오른손은 검지부터, 왼손은 소지부터
-                default: return hand == 0;                        // ← 방향
-            }
-        }
+        // 3.0부터 밖안만: 손 안은 늘 바깥 → 안쪽
+        static bool InOut(int hand, RollStyle style) { return false; }
 
         // 손 h의 안쪽 f개 손가락을 롤 방식 순서로
         internal static List<int> HandSeq(Layout l, int h, int f, RollStyle style)
@@ -1129,10 +1219,15 @@ namespace TabeopMacro.Core
                 return cycle;
             }
             int f = Math.Min(tier, 8) / 2;
+            // 8키를 넘으면 손마다 엄지 하나를 더한다. 엄지는 손가락 롤 안에서 검지 바로 앞 (고수 영상: 소 약 중 엄지 검)
+            if (tier > 8 && f == 4)
+            {
+                cycle.AddRange(OneHand(l, main, f + (l.Thumb[main] >= 0 ? 1 : 0), style));
+                cycle.AddRange(OneHand(l, off, f + (l.Thumb[off] >= 0 ? 1 : 0), style));
+                return cycle;
+            }
             cycle.AddRange(HandSeq(l, main, f, style));
-            if (tier > 8 && l.Thumb[main] >= 0) cycle.Add(l.Thumb[main]);
             cycle.AddRange(HandSeq(l, off, f, style));
-            if (tier > 8 && l.Thumb[off] >= 0) cycle.Add(l.Thumb[off]);
             return cycle;
         }
 
@@ -1169,14 +1264,14 @@ namespace TabeopMacro.Core
         // 동타가 이 간격 안에 이어지면 손을 번갈아 친다
         const double ChordAlternateSec = 0.4;
 
-        // 빠른 2동타 모양 (사용자 규칙): 중지+약지 / 검지+엄지 짝을 손마다 번갈아. 밖안이면 약지+중지 순서.
-        static readonly Role[][] stackedPairs = { new[] { Role.Middle, Role.Ring }, new[] { Role.Index, Role.Thumb1 } };
+        // 빠른 2동타 모양: 같은 손이 회복 전에 다시 동타를 치면 기본(중지+검지)과 소지+약지를 번갈아
+        // (사용자 규칙 3.0 손가락 우선순위 검 > 중 > 약 > 소 > 엄지 > 손날, 고수 밖안 영상의 "소약 → 중검")
+        static readonly Role[][] stackedPairs = { new[] { Role.Pinky, Role.Ring }, new[] { Role.Middle, Role.Index } };
 
         static List<int> StackedSlots(Layout l, int hand, int turn, RollStyle style, out string name)
         {
             name = null;
             Role[] roles = stackedPairs[turn % 2];
-            if (style == RollStyle.OutIn && roles[0] == Role.Middle) roles = new[] { Role.Ring, Role.Middle };
             var slots = new List<int>();
             var names = new List<string>();
             foreach (Role r in roles)
@@ -1207,7 +1302,7 @@ namespace TabeopMacro.Core
 
         static string TierLabel(int tier, RollStyle style)
         {
-            string s = style == RollStyle.InOut ? "안밖" : style == RollStyle.OutIn ? "밖안" : style == RollStyle.Stair ? "계단" : "역계단";
+            const string s = "밖안";
             switch (tier)
             {
                 case 1: return "1키";

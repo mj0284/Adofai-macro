@@ -6,11 +6,13 @@ using TabeopMacro.Core;
 
 namespace TabeopMacro
 {
-    // Settings.txt (키=값) 로 저장한다
+    // Settings.txt (키=값) 로 저장한다.
+    // 3.0부터 설정은 켜기 단축키·키 배치·기반(2키/4키)·화면 표시·단축키 막기만 남기고, 타법 세부 값은 코드 안에 고정했다
+    // (사용자: 밖안을 완벽하게 만든 뒤에 다른 타법을 만든다. 매크로는 세부 설정 없이).
     internal sealed class Settings
     {
-        // 4 (2.7): 롤 방식 기본이 밖안. 예전 설정은 불러올 때 한 번 밖안으로 바꾼다
-        public const int CurrentVersion = 4;
+        // 5 (3.0): 밖안 고정, 세부 설정 없앰
+        public const int CurrentVersion = 5;
 
         public bool Armed = false;               // 매크로 켜짐 (단축키로 전환)
         public string ToggleKey = "F8";
@@ -20,30 +22,16 @@ namespace TabeopMacro
         // 줄 배치 입력: 윗줄 = LeftKeys + RightKeys (손가락 4+4), 아랫줄 = BottomLeft + BottomRight (4+4).
         // 아랫줄 왼손은 왼쪽부터 손날 2 + 엄지 2, 오른손은 엄지 2 + 손날 2. ApplyRows()가 엄지·손날 칸으로 나눈다.
         public string BottomLeft = "", BottomRight = "";
-        public int MaxKeys = 16;                 // 4, 8, 12, 16
 
-        public int InputMode = 0;                // 0 타법, 1 순환 (타일마다 키 하나를 타일 시각 그대로)
-        public float Cycle4Bpm = 2000f, Cycle8Bpm = 4000f, Cycle16Bpm = 8000f; // 순환 방식: 이 BPM부터 4 / 8 / 16키
-
-        public int MainHand = 1;                 // 0 왼손, 1 오른손
-        public int Style = 1;                    // 0 안밖, 1 밖안(기본, 사용자 규칙), 2 계단, 3 역계단
-        public bool FourKeyBase = false;
-        // 한 손가락 최소 간격 = 그 손 간격(60000/손속 ms) × FingerRatio (2.9.1부터 손속에 비례).
-        // 기본 2.43 = 손속 1120일 때 130ms. 예전 FingerMs는 불러올 때 그 손속 기준 배수로 옮긴다.
-        public float FingerRatio = 2.43f;
-        public float LeftBpm = 1120f;            // 왼손 손속 (최대 빠르기)
-        public float RightBpm = 1120f;           // 오른손 손속
-        public bool HumanFingers = true;         // 사람 손가락 모델
-        public bool BeatPatterns = true;         // 24·32비트 짝 타법 (사용자 규칙)
-        public bool PairExact = false;           // 짝을 타일 시각 그대로 (끄면 한 순간에 동타)
-        public bool SyncRelease = true;          // 레인 정렬: 4·6·8키 구간에서 손마다 같은 시각에 떼기 (키뷰어)
-        public float SimulErrMs = 15f;           // 한 손 묶음 폭 (손 동작으로 묶는 범위)
-        public float SimulGapMs = 5f;            // 앞 음과 이 간격 이하인 초고속 동타만 한 순간에 같이 누름 (2.8.1)
-        public float ChordMs = 12f;
-        public float TapMs = 60f;
-        public float OffsetMs = 0f;
+        // 기반 (사용자 규칙 3.0): 0 = 2키기반 (타일 BPM 1200을 넘으면 4키기반), 1 = 4키기반 (800 이상이면 4키기반)
+        public int Base = 0;
         public bool ShowOverlay = true;
         public bool BlockShortcuts = true;       // 레벨 안에서 매크로가 켜져 있으면 Alt·Win 단축키 막기
+
+        // ---- 고정 값 (설정 창에 없음) ----
+        public const float HandBpm = 1200f;      // 양손 최대 손속 (사용자 규칙 3.0)
+        public const float FingerRatio = 2.43f;  // 한 손가락 최소 간격 = 손 간격(60000/손속 ms) × 이 배수 (손속에 비례)
+        public const float TwoKeyLimitBpm = 1200f, FourKeyFromBpm = 800f;
 
         public Settings() { Preset16(); }
 
@@ -55,7 +43,6 @@ namespace TabeopMacro
             RightThumb = ", .";
             LeftPalm = "A Z";
             RightPalm = "Enter Delete";
-            MaxKeys = 16;
             RowsFromFields();
         }
 
@@ -64,7 +51,6 @@ namespace TabeopMacro
             LeftKeys = "A S D F";
             RightKeys = "J K L ;";
             LeftThumb = RightThumb = LeftPalm = RightPalm = "";
-            MaxKeys = 8;
             RowsFromFields();
         }
 
@@ -167,48 +153,38 @@ namespace TabeopMacro
             return null;
         }
 
+        // 배치에 있는 키는 모두 쓴다 (3.0부터 최대 사용 키 설정 없음)
+        public int MaxKeys { get { return 16; } }
+
         public FingerOptions ToOptions()
         {
-            float c4 = Math.Max(60f, Cycle4Bpm), c8 = Math.Max(c4, Cycle8Bpm), c16 = Math.Max(c8, Cycle16Bpm);
             return new FingerOptions
             {
-                Mode = InputMode == 1 ? Core.InputMode.Cycle : Core.InputMode.Tabeop,
-                Cycle4Bpm = c4,
-                Cycle8Bpm = c8,
-                Cycle16Bpm = c16,
-                Style = (RollStyle)Style,
-                MainHand = MainHand,
-                FourKeyBase = false, // 2.8부터 자동: 2키기반, 어려운 곳만 4키기반 (예전 설정값은 쓰지 않는다)
-                FingerRatio = Math.Max(1f, Math.Min(6f, FingerRatio)),
-                ChordGapSec = Math.Max(0f, ChordMs) / 1000.0,
-                ChordSpanSec = Math.Max(ChordMs * 3f, 35f) / 1000.0,
-                TapSec = Math.Max(5f, TapMs) / 1000.0,
-                OffsetSec = OffsetMs / 1000.0,
-                LeftBpm = Math.Max(60f, LeftBpm),
-                RightBpm = Math.Max(60f, RightBpm),
-                HumanFingers = HumanFingers,
-                BeatPatterns = BeatPatterns,
-                PairExact = PairExact,
-                SyncRelease = SyncRelease,
-                SimulErrorSec = Math.Max(1f, SimulErrMs) / 1000.0,
-                SimulGapSec = Math.Max(0f, SimulGapMs) / 1000.0,
+                Style = RollStyle.OutIn,
+                MainHand = 1,
+                FourKeyBpm = Base == 1 ? FourKeyFromBpm : TwoKeyLimitBpm,
+                FourKeyBase = false,
+                FingerRatio = FingerRatio,
+                ChordGapSec = 0.012,
+                ChordSpanSec = 0.035,
+                TapSec = 0.060,
+                OffsetSec = 0,
+                LeftBpm = HandBpm,
+                RightBpm = HandBpm,
+                HumanFingers = true,
+                BeatPatterns = true,
+                PairExact = false,
+                SyncRelease = true,
+                SimulErrorSec = 0.015,
+                SimulGapSec = 0.005,
             };
         }
 
         // 계획을 다시 만들어야 하는지 판단하는 값
         public string Signature()
         {
-            return string.Join("|", new[]
-            {
-                LeftKeys, RightKeys, LeftThumb, RightThumb, LeftPalm, RightPalm, MaxKeys.ToString(),
-                MainHand.ToString(), Style.ToString(), FourKeyBase.ToString(),
-                F(FingerRatio), F(LeftBpm), F(RightBpm), F(SimulErrMs), F(ChordMs), F(TapMs), F(OffsetMs),
-                HumanFingers.ToString(), BeatPatterns.ToString(), PairExact.ToString(), SyncRelease.ToString(),
-                InputMode.ToString(), F(Cycle4Bpm), F(Cycle8Bpm), F(Cycle16Bpm), F(SimulGapMs),
-            });
+            return string.Join("|", new[] { LeftKeys, RightKeys, LeftThumb, RightThumb, LeftPalm, RightPalm, Base.ToString() });
         }
-
-        static string F(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
 
         public static Settings Load(string path)
         {
@@ -239,55 +215,15 @@ namespace TabeopMacro
                     s.RowsFromFields();
                     if (d.TryGetValue("BottomLeft", out v)) s.BottomLeft = v;
                     if (d.TryGetValue("BottomRight", out v)) s.BottomRight = v;
-                    if (d.TryGetValue("MaxKeys", out v)) int.TryParse(v, out s.MaxKeys);
-                    // 2.0은 손속이 하나였다 → 양손에 똑같이
-                    if (d.TryGetValue("HandBpm", out v)) { P(v, ref s.LeftBpm); P(v, ref s.RightBpm); }
-                    if (d.TryGetValue("LeftBpm", out v)) P(v, ref s.LeftBpm);
-                    if (d.TryGetValue("RightBpm", out v)) P(v, ref s.RightBpm);
-                    if (d.TryGetValue("HumanFingers", out v)) bool.TryParse(v, out s.HumanFingers);
-                    if (d.TryGetValue("BeatPatterns", out v)) bool.TryParse(v, out s.BeatPatterns);
-                    if (d.TryGetValue("PairExact", out v)) bool.TryParse(v, out s.PairExact);
-                    if (d.TryGetValue("SimulErrMs", out v)) P(v, ref s.SimulErrMs);
                 }
-                if (d.TryGetValue("MainHand", out v)) int.TryParse(v, out s.MainHand);
-                if (d.TryGetValue("Style", out v)) int.TryParse(v, out s.Style);
-                if (version < 4) s.Style = 1; // 2.7부터 밖안 타법을 주로 쓴다 (사용자 규칙). 그 뒤로는 고른 값 그대로
-                if (d.TryGetValue("FourKeyBase", out v)) bool.TryParse(v, out s.FourKeyBase);
-                if (d.TryGetValue("FingerRatio", out v)) P(v, ref s.FingerRatio);
-                else if (d.TryGetValue("FingerMs", out v))
-                {
-                    // 2.9 이하: 고정 ms → 느린 손 간격의 배수로 옮긴다 (지금 손속에서 같은 값이 되게)
-                    float ms = 130f;
-                    P(v, ref ms);
-                    float slow = Math.Max(60f, Math.Min(s.LeftBpm, s.RightBpm));
-                    s.FingerRatio = ms * slow / 60000f;
-                }
-                s.FingerRatio = Math.Max(1f, Math.Min(6f, s.FingerRatio));
-                if (d.TryGetValue("ChordMs", out v)) P(v, ref s.ChordMs);
-                if (d.TryGetValue("TapMs", out v)) P(v, ref s.TapMs);
-                if (d.TryGetValue("OffsetMs", out v)) P(v, ref s.OffsetMs);
+                if (d.TryGetValue("Base", out v)) int.TryParse(v, out s.Base);
+                s.Base = s.Base == 1 ? 1 : 0;
                 if (d.TryGetValue("ShowOverlay", out v)) bool.TryParse(v, out s.ShowOverlay);
-                if (d.TryGetValue("SyncRelease", out v)) bool.TryParse(v, out s.SyncRelease); // 2.2부터. 없으면 켬
                 if (d.TryGetValue("BlockShortcuts", out v)) bool.TryParse(v, out s.BlockShortcuts); // 2.5부터. 없으면 켬
-                // 2.6부터. 없으면 타법 방식
-                if (d.TryGetValue("InputMode", out v)) int.TryParse(v, out s.InputMode);
-                if (d.TryGetValue("Cycle4Bpm", out v)) P(v, ref s.Cycle4Bpm);
-                if (d.TryGetValue("Cycle8Bpm", out v)) P(v, ref s.Cycle8Bpm);
-                if (d.TryGetValue("Cycle16Bpm", out v)) P(v, ref s.Cycle16Bpm);
-                if (d.TryGetValue("SimulGapMs", out v)) P(v, ref s.SimulGapMs); // 2.8.1부터. 없으면 5ms
-                s.InputMode = s.InputMode == 1 ? 1 : 0;
-                s.MainHand = Math.Max(0, Math.Min(1, s.MainHand));
-                s.Style = Math.Max(0, Math.Min(3, s.Style));
-                if (s.MaxKeys != 4 && s.MaxKeys != 8 && s.MaxKeys != 12) s.MaxKeys = 16;
+                // 2.x의 세부 설정(손속·롤 방식·순환 방식·손가락 간격 등)은 읽지 않는다 (3.0부터 고정 값)
             }
             catch { }
             return s;
-        }
-
-        static void P(string v, ref float target)
-        {
-            float f;
-            if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out f)) target = f;
         }
 
         public void Save(string path)
@@ -306,28 +242,9 @@ namespace TabeopMacro
                     "RightPalm=" + RightPalm,
                     "BottomLeft=" + BottomLeft,
                     "BottomRight=" + BottomRight,
-                    "MaxKeys=" + MaxKeys,
-                    "MainHand=" + MainHand,
-                    "Style=" + Style,
-                    "FourKeyBase=" + FourKeyBase,
-                    "FingerRatio=" + F(FingerRatio),
-                    "LeftBpm=" + F(LeftBpm),
-                    "RightBpm=" + F(RightBpm),
-                    "HumanFingers=" + HumanFingers,
-                    "BeatPatterns=" + BeatPatterns,
-                    "PairExact=" + PairExact,
-                    "SyncRelease=" + SyncRelease,
-                    "SimulErrMs=" + F(SimulErrMs),
-                    "ChordMs=" + F(ChordMs),
-                    "TapMs=" + F(TapMs),
-                    "OffsetMs=" + F(OffsetMs),
+                    "Base=" + Base,
                     "ShowOverlay=" + ShowOverlay,
                     "BlockShortcuts=" + BlockShortcuts,
-                    "InputMode=" + InputMode,
-                    "Cycle4Bpm=" + F(Cycle4Bpm),
-                    "Cycle8Bpm=" + F(Cycle8Bpm),
-                    "Cycle16Bpm=" + F(Cycle16Bpm),
-                    "SimulGapMs=" + F(SimulGapMs),
                 });
             }
             catch { }

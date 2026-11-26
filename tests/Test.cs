@@ -7,7 +7,7 @@ static class Test
 {
     static int fails = 0;
     static Layout L;
-    static void Check(bool c, string m) { if (!c) { fails++; if (fails < 40) Console.WriteLine("  FAIL: " + m); } }
+    static void Check(bool c, string m) { if (!c) { fails++; if (fails < 400) Console.WriteLine("  FAIL: " + m); } }
 
     const string L16 = "Tab 1 2 E", R16 = "P = Backspace \\", LT = "Space C", RT = ", .", LP = "A Z", RP = "Enter Delete";
 
@@ -108,18 +108,20 @@ static class Test
         var down = new Dictionary<int, double>(); var up = new Dictionary<int, double>();
         foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
         var holdEnds = Enumerable.Range(0, p.Notes.Count).Where(i => p.Notes[i].IsHold).Select(i => up[i]).ToList();
-        Func<int, bool> cand = i => !p.Notes[i].IsHold && (p.Notes[i].Tier == 4 || p.Notes[i].Tier == 6 || p.Notes[i].Tier == 8 || p.Notes[i].Burst)
+        Func<int, bool> cand = i => !p.Notes[i].IsHold && (p.Notes[i].Tier >= 2 || p.Notes[i].Burst)
             && p.Strikes[p.Notes[i].Strike].Rounds == 1;
         var groups = Enumerable.Range(0, p.Notes.Count).Where(i => p.Notes[i].Sync >= 0).GroupBy(i => p.Notes[i].Sync)
             .Select(g => g.OrderBy(i => down[i]).ThenBy(i => i).ToList()).OrderBy(g => down[g[0]]).ToList();
         int bad = 0;
         foreach (var g in groups)
         {
-            double u0 = up[g[0]], last = g.Max(i => down[i]);
-            bool ok = g.Count >= 2 && g.All(i => up[i] == u0 && cand(i));
+            // 와이퍼 (사용자 규칙 3.0): 누른 순서의 거꾸로 뗀다 (먼저 누른 바깥 키를 가장 늦게), 안쪽 키도 1ms 이상 누름
+            double u0 = up[g[0]], last = g.Max(i => down[i]), uMin = g.Min(i => up[i]);
+            bool ok = g.Count >= 2 && g.All(i => cand(i));
+            for (int q = 1; q < g.Count; q++) ok &= up[g[q]] <= up[g[q - 1]] + 1e-9 || down[g[q]] == down[g[q - 1]];
+            ok &= g.All(i => up[i] >= down[i] + 0.001 - 1e-9);
             ok &= g.Select(i => L.Hand[p.Notes[i].Slot]).Distinct().Count() == 1;
             ok &= g.Select(i => p.Notes[i].Slot).Distinct().Count() == g.Count;
-            ok &= u0 >= last + 0.001 - 1e-9;
             ok &= !holdEnds.Any(t => t > last && t < u0 + 1e-9);
             if (!ok) { bad++; if (bad <= 3) Console.WriteLine("    잘못된 묶음: " + string.Join("  ", g.Select(i => L.Label[p.Notes[i].Slot] + " " + (down[i] * 1000).ToString("F1") + "→" + (up[i] * 1000).ToString("F1")))); }
         }
@@ -169,14 +171,16 @@ static class Test
         var pat = new FingerOptions { Trills = false };
         Console.WriteLine("\n[레인 정렬: 4·6·8키 구간은 손마다 누르는 시각은 달라도 떼는 시각은 같게 (누름ms→뗌ms)]");
         {
-            var p = Planner.Build(Stream(900, 41), 1.0, false, L, o); Validate(p, 40, o, "sync900"); CheckSync(p, "4키 900 BPM (롤)", true, 0.95, 2, 2);
+            var o4b = new FingerOptions { FourKeyBpm = 800 };   // 4키기반 설정 (800 이상이면 4키기반)
+            var p = Planner.Build(Stream(900, 41), 1.0, false, L, o4b); Validate(p, 40, o4b, "sync900"); CheckSync(p, "4키 900 BPM (롤, 4키기반)", true, 0.95, 2, 2);
             var off = new FingerOptions { SyncRelease = false };
             var q = Planner.Build(Stream(900, 41), 1.0, false, L, off); Validate(q, 40, off, "nosync");
             Check(q.SyncedGroups == 0 && q.Notes.All(n => n.Sync < 0), "정렬 끔인데 묶음이 생김");
             Console.WriteLine("    (정렬 끔: " + Natural(q, 4) + ")");
             p = Planner.Build(Stream(1500, 61), 1.0, false, L, o); Validate(p, 60, o, "sync1500"); CheckSync(p, "4키 1500 BPM (손 교대)", true, 0.95, 2, 2);
             p = Planner.Build(Stream(2240, 81), 1.0, false, L, o); Validate(p, 80, o, "sync2240"); CheckSync(p, "6키 2240 BPM", true, 0.95, 3, 3);
-            p = Planner.Build(Beats(200, 24, 48), 1.0, false, L, pat); Validate(p, 48, pat, "sync24"); CheckSync(p, "24비트 6키 (곡 200)", true, 0.95, 2, 4);
+            var pat4 = new FingerOptions { Trills = false, FourKeyBpm = 800 };
+            p = Planner.Build(Beats(200, 24, 48), 1.0, false, L, pat4); Validate(p, 48, pat4, "sync24"); CheckSync(p, "24비트 6키 (곡 200, 4키기반)", true, 0.95, 2, 4);
             p = Planner.Build(Beats(200, 32, 64), 1.0, false, L, pat); Validate(p, 64, pat, "sync32"); CheckSync(p, "32비트 8키 (곡 200)", true, 0.95, 4, 4);
             var po = new FingerOptions { PairExact = true, Trills = false };
             p = Planner.Build(Beats(200, 32, 64), 1.0, false, L, po); Validate(p, 64, po, "sync32exact"); CheckSync(p, "32비트 8키 짝 정확", false, 0.95, 4, 4);
@@ -203,20 +207,22 @@ static class Test
                 N, bpm, bpm * N / 4, label, Motions(p, Math.Max(0, start), N / 2 > 8 ? 8 : Math.Max(3, N / 8 * 2)), p.MaxErrorMs));
         }
 
-        // 동타 규칙: 2동타 기본 검지+중지, 같은 손이 0.13초 안에 다시 동타면 중지+약지 / 검지+엄지. 동타는 손을 번갈아 (오 4 왼 4)
+        // 동타 규칙: 2동타 기본 검지+중지, 같은 손이 0.13초 안에 다시 동타면 소지+약지 (3.0 우선순위). 동타는 손을 번갈아 (오 4 왼 4)
         foreach (var c in new[] { Tuple.Create(2, 0.1, "2동타 0.1초마다 (보통)"), Tuple.Create(2, 0.05, "2동타 0.05초마다 (매우 빠름)"), Tuple.Create(4, 0.15, "4동타 0.15초마다"), Tuple.Create(4, 0.19, "4동타 0.19초마다 (구간 끊김)") })
         {
             int m = c.Item1, cnt = 8;
             var tl = new List<TileData> { new TileData { EntryTime = -0.2, HoldLength = -1, TapsNeeded = 1 } };
             for (int b = 0; b < cnt; b++) for (int k = 0; k < m; k++) tl.Add(new TileData { EntryTime = b * c.Item2 + k * 0.001, HoldLength = -1, TapsNeeded = 1 });
-            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
-            Validate(p, m * cnt, o, "chord" + m + "_" + c.Item2);
+            var oc = c.Item2 < 0.1 ? new FingerOptions { FourKeyBpm = 800 } : o;   // 매우 빠른 2동타는 4키기반 설정에서 짝 번갈아
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, oc);
+            Validate(p, m * cnt, oc, "chord" + m + "_" + c.Item2);
             var hands = p.Strikes.Select(s => s.Hand).ToList();
             Check(Enumerable.Range(1, hands.Count - 1).All(i => hands[i] != hands[i - 1]), c.Item3 + ": 손이 번갈아야 함");
             var roles = p.Strikes.Select(s => string.Join("", s.Notes.Select(i => L.Roles[p.Notes[i].Slot]).OrderBy(r => r).Select(r => "IMRPTt"[(int)r]))).ToList();
             if (m == 4) Check(roles.All(r => r == "IMRP"), c.Item3 + ": 한 손 검지·중지·약지·소지여야 함 " + string.Join(",", roles.Distinct()));
             if (m == 2 && c.Item2 >= 0.1) Check(roles.All(r => r == "IM"), c.Item3 + ": 검지+중지여야 함 " + string.Join(",", roles.Distinct()));
-            if (m == 2 && c.Item2 < 0.1) Check(roles.Skip(2).All(r => r == "MR" || r == "IT"), c.Item3 + ": 중지+약지 / 검지+엄지여야 함 " + string.Join(",", roles.Distinct()));
+            // 사용자 규칙 3.0 손가락 우선순위: 같은 손이 회복 전에 다시 동타면 중지+검지 / 소지+약지를 번갈아
+            if (m == 2 && c.Item2 < 0.1) Check(roles.Skip(2).All(r => r == "IM" || r == "RP") && roles.Contains("RP"), c.Item3 + ": 중지+검지 / 소지+약지여야 함 " + string.Join(",", roles.Distinct()));
             Console.WriteLine("  " + c.Item3 + ": " + Motions(p, 0, 6) + "   (" + p.Notes[m * 3].Label + ")");
         }
 
@@ -257,34 +263,6 @@ static class Test
         }
     }
 
-    // 순환 방식 불변식: 키 상태, 입력 수, 모든 입력이 타일 시각 그대로(오차 0), 홀드를 끊지 않음
-    static void ValidateCycle(Plan p, int expectedNotes, string name)
-    {
-        Check(p.Cycle, name + " 순환 계획이 아님");
-        Check(p.Notes.Count == expectedNotes, name + " notes " + p.Notes.Count + " != " + expectedNotes);
-        var down = new bool[L.Count];
-        int downs = 0; double last = double.NegativeInfinity;
-        var downAt = new Dictionary<int, double>(); var upAt = new Dictionary<int, double>();
-        foreach (var e in p.Events)
-        {
-            Check(e.Time >= last - 1e-12, name + " unsorted"); last = e.Time;
-            if (e.Down) { Check(!down[e.Slot], name + " down while down " + L.Label[e.Slot] + " t=" + e.Time.ToString("F5")); down[e.Slot] = true; downs++; downAt[e.Note] = e.Time; }
-            else { Check(down[e.Slot], name + " up while up"); down[e.Slot] = false; upAt[e.Note] = e.Time; }
-        }
-        Check(downs == expectedNotes, name + " downs " + downs);
-        Check(down.All(d => !d), name + " stuck key");
-        Check(p.Repairs == 0, name + " 홀드가 끊김 " + p.Repairs);
-        Check(p.Simul == 0 && p.MaxStrike <= 1, name + " 동시입력으로 묶임");
-        for (int i = 0; i < p.Notes.Count; i++)
-        {
-            var n = p.Notes[i];
-            Check(n.Slot >= 0, name + " unassigned");
-            Check(Math.Abs(n.Press - n.Time) < 1e-12 && Math.Abs(downAt[i] - n.Time) < 1e-12, name + " 타일 시각과 다름 " + ((n.Press - n.Time) * 1000).ToString("F3") + "ms");
-            Check(upAt[i] > downAt[i], name + " 떼기가 누르기보다 이름");
-            if (n.IsHold) Check(Math.Abs(upAt[i] - n.Release) < 1e-12, name + " 홀드 떼는 시각");
-        }
-    }
-
     static TileData Tap(double t) { return new TileData { EntryTime = t, HoldLength = -1, TapsNeeded = 1 }; }
 
     // 한 손가락 최소 간격은 손속에 비례 (사용자 규칙 2.9.1): 그 손 간격 × FingerRatio
@@ -307,7 +285,7 @@ static class Test
             var p = Planner.Build(Stream(60 / 0.070, 41), 1.0, false, L, o);
             Validate(p, 40, o, "ratio " + hb);
             bool twoKey = p.Notes.All(x => x.Tier <= 2);
-            Check(twoKey == (hb == 1120), "손속 " + hb + ": 70ms 연타가 " + (twoKey ? "2키기반" : "4키기반") + " (손가락 " + (o.FingerSec * 1000).ToString("F0") + "ms)");
+            Check(twoKey, "손속 " + hb + ": 70ms 연타가 " + (twoKey ? "2키기반" : "4키기반") + " (손가락 " + (o.FingerSec * 1000).ToString("F0") + "ms)");
             Console.WriteLine("  손속 " + hb + " → 손가락 " + (o.FingerSec * 1000).ToString("F0") + "ms, 70ms 연타: " + (twoKey ? "2키기반 " : "4키기반 ") + Seq(p, 0, 8));
         }
     }
@@ -327,7 +305,7 @@ static class Test
     static void BurstTests()
     {
         Console.WriteLine("\n[일직선 질주: 묶음 크기·빠르기로 키 수, 손마다 밖→안, 오른손 먼저]");
-        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000 };
+        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FourKeyBpm = 800 };   // 질주는 4키기반인 곳만 (3.0). 1047 BPM 연타도 보도록 4키기반 설정
         Action<int, double, double, int, string[]> check = (n, g, rest, count, expect) =>
         {
             var p = Planner.Build(BurstTiles(n, g, rest, count), 1.0, false, L, o);
@@ -362,7 +340,7 @@ static class Test
             foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
             foreach (var hand in new[] { new[] { 0, 1, 2, 3 }, new[] { 4, 5, 6, 7 } })
             {
-                Check(hand.Select(i => up[i]).Distinct().Count() == 1, "8연타 손마다 같은 시각에 떼야 함");
+                Check(Enumerable.Range(1, 3).All(i => up[hand[i]] <= up[hand[i - 1]] + 1e-9), "8연타 손마다 안쪽부터 떼야 함 (와이퍼)");
                 var len = hand.Select(i => up[i] - down[i]).ToList();
                 Check(Enumerable.Range(1, 3).All(i => len[i] < len[i - 1]), "8연타 레인이 밖→안으로 짧아져야 함");
             }
@@ -452,7 +430,8 @@ static class Test
         foreach (var c in new[] { Tuple.Create(0.0573, 0.0573, 1120.0), Tuple.Create(0.0573, 0.0573, 700.0), Tuple.Create(0.0154, 0.0617, 1120.0) })
         {
             string name = "roll " + (c.Item1 * 1000).ToString("F1") + "/" + (c.Item2 * 1000).ToString("F1") + "ms 손속 " + c.Item3;
-            var o = new FingerOptions { LeftBpm = c.Item3, RightBpm = c.Item3, Style = RollStyle.OutIn };
+            // 1200 BPM보다 느린 동타+1키(57.3ms = 1047 BPM)는 4키기반 설정(800)에서만 롤 (사용자 규칙 3.0)
+            var o = new FingerOptions { LeftBpm = c.Item3, RightBpm = c.Item3, Style = RollStyle.OutIn, FourKeyBpm = c.Item1 > 0.05 ? 800 : 1200 };
             var p = Planner.Build(ChordSingles(c.Item1, c.Item2, 8), 1.0, false, L, o);
             Validate(p, 24, o, name);
             Check(p.Rolls == 8, name + " 롤 " + p.Rolls + " != 8");
@@ -473,7 +452,7 @@ static class Test
         }
 
         // 2키기반으로 칠 수 있는 동타+1키(동타 손가락이 다음 동타까지 회복)는 양손 분할: 동타 한 손 검지+중지, 1키 반대 손 검지
-        foreach (var c in new[] { Tuple.Create(0.0573, 0.1145, 1000.0), Tuple.Create(0.1, 0.12, 700.0) })
+        foreach (var c in new[] { Tuple.Create(0.0573, 0.1145, 1000.0), Tuple.Create(0.1, 0.12, 700.0), Tuple.Create(0.0573, 0.0573, 1200.0) })
         {
             string name = "split " + (c.Item1 * 1000).ToString("F1") + "/" + (c.Item2 * 1000).ToString("F1") + "ms";
             var o = new FingerOptions { LeftBpm = c.Item3, RightBpm = c.Item3, Style = RollStyle.OutIn };
@@ -498,7 +477,7 @@ static class Test
             var tl = new List<TileData> { Tap(-0.3) };
             double t = 0;
             for (int k = 0; k < 8; k++) { tl.Add(Tap(t)); tl.Add(Tap(t + 0.0048)); tl.Add(Tap(t + 0.0095)); tl.Add(Tap(t + 0.0095 + c.Item1)); t += 0.0095 + c.Item1 + c.Item2; }
-            var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000 };
+            var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FourKeyBpm = c.Item3 ? 800 : 1200 };
             var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
             Validate(p, 32, o, name);
             Check((p.Rolls == 8) == c.Item3, name + " 롤 " + p.Rolls);
@@ -564,24 +543,20 @@ static class Test
 
         Console.WriteLine("\n[밖안 32비트 짝 타법 (일직선·각도 모름 연타): 손마다 약지+중지 → 검지+엄지]");
         {
-            var o = new FingerOptions { Style = RollStyle.OutIn, Trills = false };
+            var o = new FingerOptions { Style = RollStyle.OutIn, Trills = false, FourKeyBpm = 800 };
             foreach (double bpm in new[] { 150.0, 200.0 })
             {
                 var p = Planner.Build(Beats(bpm, 32, 128), 1.0, false, L, o);
                 Validate(p, 128, o, "outin32 " + bpm);
                 int start = p.Strikes.FindIndex(s => p.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
                 string m = Motions(p, start, 4);
-                Check(m == "오[BS =] 오[P ,] 왼[1 2] 왼[E Spc]", "밖안 32비트 " + bpm + ": " + m);
+                Check(m == "오[\\ BS] 오[= P] 왼[Tab 1] 왼[2 E]", "밖안 32비트 " + bpm + ": " + m);
                 Console.WriteLine("  곡 " + bpm + " BPM: " + m + " | " + Motions(p, start + 4, 4));
             }
-            // 안밖은 그대로 중지+약지
-            var q = Planner.Build(Beats(200, 32, 128), 1.0, false, L, new FingerOptions { Style = RollStyle.InOut, Trills = false });
-            int st = q.Strikes.FindIndex(s => q.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
-            Check(Motions(q, st, 4) == "오[= BS] 오[P ,] 왼[2 1] 왼[E Spc]", "안밖 32비트: " + Motions(q, st, 4));
         }
 
         Console.WriteLine("\n[빠른 추가박자: 한 손이 몰아치지 않음 (같은 손 연속은 두 손가락 롤뿐), 2키 교대는 검지]");
-        foreach (RollStyle style in new[] { RollStyle.OutIn, RollStyle.InOut })
+        foreach (RollStyle style in new[] { RollStyle.OutIn })
         {
             // 2키 교대(114.5ms) 사이에 57.3ms 추가박자 4개
             var tl = new List<TileData> { Tap(-0.3) };
@@ -620,7 +595,7 @@ static class Test
             double song = 262, gap = 60 / song / 4;
             var t = new TileData[66];
             for (int i = 0; i < t.Length; i++) t[i] = new TileData { EntryTime = (i - 1) * gap, HoldLength = -1, TapsNeeded = 1, Bpm = song * mul, SongBpm = song };
-            var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000 };
+            var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FourKeyBpm = 800 };   // 1047 BPM은 4키기반 설정에서 4구간
             var p = Planner.Build(t, 1.0, false, L, o);
             Validate(p, 65, o, "16bit x" + mul);
             string m = Motions(p, 0, 8);
@@ -656,7 +631,7 @@ static class Test
         {
             if (!e.Down) continue;
             double prev;
-            if (last.TryGetValue(e.Slot, out prev) && e.Time - prev < o.RecoveryOf(L.Roles[e.Slot]) - 1e-6)
+            if (last.TryGetValue(e.Slot, out prev) && e.Time - prev < o.RecoveryOf(L.Roles[e.Slot]) * (p.Notes[e.Note].Tier <= 2 ? 0.5 : 1.0) - 1e-6)
             {
                 bad++;
                 if (first == null) first = L.Label[e.Slot] + " " + ((e.Time - prev) * 1000).ToString("F1") + "ms at " + e.Time.ToString("F3") + " " + p.Notes[e.Note].Label;
@@ -681,6 +656,8 @@ static class Test
     {
         Console.WriteLine("\n[피포피포 230 BPM: 느린 동타+1키는 2키기반, 동타가 이어지면 정박 오른손 · 엇박 왼손]");
         var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036 };
+        // 2~4는 1200 BPM보다 느린 16분(920 BPM)이라 2키기반 설정에서는 2키기반 (사용자 규칙 3.0). 4키기반 설정(800)으로 4키 모양을 본다
+        var o4 = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036, FourKeyBpm = 800 };
         const double song = 230;
         double beatSec = 60 / song;
 
@@ -756,9 +733,9 @@ static class Test
         {
             var beats = new List<double> { 0 };
             for (int k = 0; k < 8; k++) { double t = 2 + k * 0.5; beats.Add(t); beats.Add(t + 1.0 / 24); beats.Add(t + 0.25); }
-            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o4);
             string name = "피포피포 빠른 동타+1키";
-            Validate(p, beats.Count, o, name);
+            Validate(p, beats.Count, o4, name);
             Check(p.Rolls == 8, name + " 롤 " + p.Rolls + " != 8");
             for (int k = 0; k < 8; k++)
             {
@@ -769,7 +746,7 @@ static class Test
                 Check(L.Hand[s.Slot] == h && L.Roles[s.Slot] == Role.Index && Math.Abs(s.Press - s.Time) < 1e-9, name + " 짝 " + k + " 1키는 같은 손 검지 제시간");
                 Check(h == (k % 2 == 0 ? 1 : 0), name + " 짝 " + k + ": " + (k % 2 == 0 ? "정박 오른손" : "엇박 왼손"));
             }
-            CheckRest(p, o, name);
+            CheckRest(p, o4, name);
             Console.WriteLine("  빠른 동타+1키: " + Motions(p, 1, 8));
         }
 
@@ -777,16 +754,16 @@ static class Test
         {
             var beats = new List<double> { 0 };
             for (int k = 0; k < 10; k++) { double t = 2 + k * 0.25; beats.Add(t); beats.Add(t + 1.0 / 24); }
-            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o4);
             string name = "피포피포 16분 동타 연속";
-            Validate(p, beats.Count, o, name);
+            Validate(p, beats.Count, o4, name);
             for (int k = 0; k < 10; k++)
             {
                 Note a = p.Notes[1 + 2 * k], b = p.Notes[2 + 2 * k];
                 Check(L.Hand[a.Slot] == L.Hand[b.Slot], name + " " + k + " 동타가 한 손이 아님");
                 Check(L.Hand[a.Slot] == (k % 2 == 0 ? 1 : 0), name + " " + k + ": " + (k % 2 == 0 ? "앞자리 오른손" : "뒷자리 왼손"));
             }
-            CheckRest(p, o, name);
+            CheckRest(p, o4, name);
             Console.WriteLine("  16분 동타 연속: " + Motions(p, 1, 6));
         }
 
@@ -802,15 +779,15 @@ static class Test
             var tiles = AtBeats(song, beats);
             // 5연타는 일직선 질주: 속도 ×4로 16분이 180°가 되게 (꺾인 45°면 트릴)
             for (int i = first; i < first + 5; i++) tiles[i].Bpm = song * 4;
-            var p = Planner.Build(tiles, 1.0, false, L, o);
+            var p = Planner.Build(tiles, 1.0, false, L, o4);
             string name = "피포피포 4.30초 5연타";
-            Validate(p, beats.Count, o, name);
+            Validate(p, beats.Count, o4, name);
             Check(Math.Abs(p.Notes[first].Time - 4.304) < 0.001, name + " 시각 " + p.Notes[first].Time.ToString("F3"));
             Check(p.Bursts == 1, name + " 질주 묶음 " + p.Bursts);
             string keys = string.Join(" ", Enumerable.Range(first, 5).Select(i => L.Label[p.Notes[i].Slot]));
             Check(keys == "BS = P 2 E", name + ": " + keys + " (기대 BS = P 2 E = 오 약중검 → 왼 중검)");
             Check(p.Notes.Take(first).All(x => x.Tier <= 2), name + ": 앞 구간은 2키기반");
-            CheckRest(p, o, name);
+            CheckRest(p, o4, name);
             Console.WriteLine("  4.30초 5연타: " + Motions(p, p.Notes[first - 2].Strike, 5));
         }
     }
@@ -829,7 +806,7 @@ static class Test
     static void TrillTests()
     {
         Console.WriteLine("\n[각도 트릴: 3음 = 3·6·12키, 4음 = 4·8·16키 (질주처럼 한 키씩, 박에 맞춰 묶음)]");
-        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036 };
+        var o = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, ChordGapSec = 0.012, ChordSpanSec = 0.036, FourKeyBpm = 800 };   // 트릴은 4키기반인 곳만 (3.0). 920 BPM 트릴도 보도록 4키기반 설정
 
         // 230 BPM, 2박부터 4박 동안 박당 per음 (AtBeats는 기본 속도라 박당 4음 = 45°, 6음 = 30°, 8음 = 22.5° …)
         var cases = new[]
@@ -864,7 +841,7 @@ static class Test
                 for (int g = 0; g * size < run.Count; g++)
                 {
                     var hands = run.Skip(g * size).Take(size).Select(x => L.Hand[x.Slot]).Distinct().ToList();
-                    Check(hands.Count == 1 && hands[0] == (g % 2 == 0 ? 1 : 0), name + " 묶음 " + g + " 손");
+                    Check(hands.Count == 1 && hands[0] == (tier == 16 ? ((g / 2) % 2 == 0 ? 1 : 0) : (g % 2 == 0 ? 1 : 0)), name + " 묶음 " + g + " 손");   // 16키는 한 손이 두 묶음(8키)을 이어 쓸기
                 }
             CheckRest(p, o, name);
             Console.WriteLine(string.Format("  {0,-26} {1}", name + " (" + (60 / song / per * 1000).ToString("F1") + "ms)", string.Join(" | ", groups.Take(4))) + "  (" + run[0].Label + ")");
@@ -905,21 +882,8 @@ static class Test
             Console.WriteLine("  트릴 사이 동타: " + Motions(p, p.Notes[7].Strike, 5));
         }
 
-        // 순환 방식도 같은 트릴 규칙 (박당 16음 16.3ms = 3680 BPM → 4음 16키, 타일 시각 그대로)
-        {
-            const double song = 230;
-            var beats = new List<double> { 0 };
-            for (int k = 0; k < 64; k++) beats.Add(2 + k / 16.0);
-            beats.Add(8);
-            var oc = new FingerOptions { Mode = InputMode.Cycle, Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33 };
-            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, oc);
-            ValidateCycle(p, beats.Count, "cycleTrill");
-            var run = Enumerable.Range(1, 64).Select(i => p.Notes[i]).ToList();
-            Check(run.All(x => x.Trill && x.Tier == 16) && run.Select(x => x.Slot).Distinct().Count() == 16, "순환 트릴 16키: " + run[0].Label);
-        }
-
         // 랜덤 4000타일, 각도 있음 (곡 200 BPM 기본 속도: 간격 = 각도. 같은 간격이 이어지는 꺾인 연타·동타·홀드·미드스핀 섞임)
-        foreach (bool cycle in new[] { false, true })
+        foreach (bool cycle in new[] { false })
         {
             var rnd = new Random(5); var tl = new List<TileData>(); double tt = -0.3;
             double[] gaps = { 0.15, 0.075, 0.0375, 0.05, 0.025, 0.01875, 0.0125, 0.004, 0.3 };
@@ -936,10 +900,9 @@ static class Test
             }
             var arr = tl.ToArray();
             for (int i = 1; i < arr.Length; i++) if (arr[i - 1].MidSpin) arr[i].EntryTime = arr[i - 1].EntryTime;
-            var oo = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33, Mode = cycle ? InputMode.Cycle : InputMode.Tabeop };
+            var oo = new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1000, RightBpm = 1000, FingerRatio = 2.33 };
             var p = Planner.Build(arr, 1.0, false, L, oo);
-            if (cycle) ValidateCycle(p, p.Notes.Count, "trillRandomCycle");
-            else { Validate(p, p.Notes.Count, oo, "trillRandom"); CheckSync(p, "랜덤 4000타일 각도 있음", false, 0.5); }
+            Validate(p, p.Notes.Count, oo, "trillRandom"); CheckSync(p, "랜덤 4000타일 각도 있음", false, 0.5);
             Check(p.Trills > 0, "랜덤 각도 타일에 트릴이 없음");
             Console.WriteLine("  랜덤 각도 (" + (cycle ? "순환" : "타법") + "): " + p.Summary);
         }
@@ -995,110 +958,84 @@ static class Test
         }
     }
 
-    static void CycleTests()
+    // 3.0 규칙 (사용자 답 2026-11-26, 고수 밖안 영상 Parallel Universe Shifter):
+    //  손속 양손 1200 · 2키기반 설정은 타일 BPM 1200을 넘으면 4키기반, 4키기반 설정은 800 이상이면 4키기반
+    //  손가락 우선순위 검 > 중 > 약 > 소 > 엄지 > 손날 · 엄지·손날은 손가락과 함께만 · 와이퍼 떼기 · 16키 쓸기
+    static FingerOptions Prod(bool fourBase)
     {
-        Console.WriteLine("\n[순환 방식: 타일마다 키 하나를 타일 시각 그대로, 2000 / 4000 / 8000 BPM부터 4 / 8 / 16키]");
-        var o = new FingerOptions { Mode = InputMode.Cycle };
-        foreach (double bpm in new[] { 300.0, 1000, 1999, 2000, 3000, 4000, 6000, 8000, 20000, 100000, 1000000 })
-        {
-            var p = Planner.Build(Stream(bpm, 201), 1.0, false, L, o);
-            ValidateCycle(p, 200, "cycle" + bpm);
-            int want = bpm >= 8000 ? 16 : bpm >= 4000 ? 8 : bpm >= 2000 ? 4 : 2;
-            int used = p.Notes.Select(n => n.Slot).Distinct().Count();
-            Check(used == want, "cycle" + bpm + " 키 수 " + used + " != " + want);
-            // 사용자 규칙 2.9: 손마다 차례로 (주손 먼저) — want/2개씩 같은 손, 그다음 반대 손
-            int per = want / 2;
-            Check(Enumerable.Range(0, 200).All(i => L.Hand[p.Notes[i].Slot] == ((i / per) % 2 == 0 ? 1 : 0)), "cycle" + bpm + " 손마다 " + per + "개씩 차례로가 아님");
-            Check(p.Notes[0].Slot == L.SlotOf[1, 0], "cycle" + bpm + " 주손 검지부터 (안밖)");
-            Console.WriteLine(string.Format("  {0,8} BPM: {1,-6} {2}", bpm, Keys(p), string.Join(" ", p.Notes.Take(Math.Min(want, 16)).Select(n => L.Label[n.Slot]))));
-        }
+        return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200 };
+    }
 
-        // 밖안이면 손 안은 밖→안 (8키: 오 소약중검 → 왼 소약중검)
+    static void ThreeZeroTests()
+    {
+        Console.WriteLine("\n[3.0: 2키기반 1200 / 4키기반 800 기준, 우선순위, 엄지 단독 금지, 와이퍼, 16키 쓸기]");
+        // 1. 기준 BPM
+        foreach (var c in new[] { Tuple.Create(1190.0, false, false), Tuple.Create(1250.0, false, true), Tuple.Create(780.0, true, false), Tuple.Create(850.0, true, true) })
         {
-            var p = Planner.Build(Stream(5000, 41), 1.0, false, L, new FingerOptions { Mode = InputMode.Cycle, Style = RollStyle.OutIn });
-            ValidateCycle(p, 40, "cycleOutIn");
-            string seq = string.Join(" ", p.Notes.Take(8).Select(n => L.Label[n.Slot]));
-            Check(seq == "\\ BS = P Tab 1 2 E", "순환 밖안 8키: " + seq);
-            Console.WriteLine("  밖안 8키: " + seq);
-        }
-
-        // 셋잇단 박자(24비트)는 3·6·12키
-        foreach (var c in new[] { Tuple.Create(200.0, 3, "E = P"), Tuple.Create(400.0, 6, "BS = P 1 2 E") })
-        {
-            double song = c.Item1, g = 240.0 / (song * 24);
-            var t = new TileData[61];
-            for (int i = 0; i < t.Length; i++) t[i] = new TileData { EntryTime = (i - 1) * g, HoldLength = -1, TapsNeeded = 1, Bpm = song, SongBpm = song };
-            var oc = new FingerOptions { Mode = InputMode.Cycle, Style = RollStyle.OutIn, Cycle4Bpm = 1000, Cycle8Bpm = 2000, Cycle16Bpm = 4000 };
-            var p = Planner.Build(t, 1.0, false, L, oc);
-            ValidateCycle(p, 60, "cycleTriple" + song);
-            string seq = string.Join(" ", p.Notes.Skip(3).Take(c.Item2).Select(n => L.Label[n.Slot]));
-            Check(p.Notes.Skip(2).Take(50).All(n => n.Tier == c.Item2), "순환 셋잇단 " + song + ": " + c.Item2 + "키여야 함 (" + p.Notes[10].Label + ")");
-            string seq12 = string.Join(" ", p.Notes.Skip(2).Take(12).Select(n => L.Label[n.Slot]));
-            Check(seq12.Contains(c.Item3), "순환 셋잇단 " + song + " 순서: " + seq12 + " (기대 " + c.Item3 + " 반복)");
-            Console.WriteLine("  셋잇단 24비트 곡 " + song + " (" + (g * 1000).ToString("F1") + "ms): " + c.Item2 + "키 " + string.Join(" ", p.Notes.Take(9).Select(n => L.Label[n.Slot])));
-        }
-
-        // 순환 방식도 질주 묶음 규칙 (3연타 3 3)
-        {
-            var p = Planner.Build(BurstTiles(3, 0.0286, 0.057, 6), 1.0, false, L, new FingerOptions { Mode = InputMode.Cycle, Style = RollStyle.OutIn });
-            ValidateCycle(p, 18, "cycleBurst");
-            Check(p.Bursts == 6 && BurstKeysOf(p, 3, 0) == "BS = P" && BurstKeysOf(p, 3, 1) == "1 2 E", "순환 질주 3연타: " + BurstKeysOf(p, 3, 0) + " | " + BurstKeysOf(p, 3, 1));
-        }
-
-        // 배치에 키가 모자라면 있는 만큼만 (8키 배치로 16키 속도)
-        {
-            var save = L; L = Make(8);
-            var p = Planner.Build(Stream(20000, 201), 1.0, false, L, o);
-            ValidateCycle(p, 200, "cycle8layout");
-            Check(p.Notes.Select(n => n.Slot).Distinct().Count() == 8, "cycle8layout 키 수");
-            L = save;
-        }
-
-        // 왼손 주손
-        {
-            var p = Planner.Build(Stream(600, 21), 1.0, false, L, new FingerOptions { Mode = InputMode.Cycle, MainHand = 0 });
-            ValidateCycle(p, 20, "cycleLeft");
-            Check(p.Notes[0].Slot == L.SlotOf[0, 0], "cycleLeft 왼손 검지부터");
-        }
-
-        // 동시(0ms)·다중탭: 같은 시각에 서로 다른 키
-        {
-            var t = Stream(600, 11);
-            t[5].TapsNeeded = 3;
-            var p = Planner.Build(t, 1.0, false, L, o);
-            ValidateCycle(p, 12, "cycleMultitap");
-            var same = p.Notes.Where(n => n.Tile == 5).Select(n => n.Slot).ToList();
-            Check(same.Count == 3 && same.Distinct().Count() == 3, "cycleMultitap 서로 다른 키");
-        }
-
-        // 홀드: 누르고 있는 키는 건너뛴다 (2키 구간에서 홀드가 길어도 끊기지 않음)
-        {
-            var t = Stream(600, 41);
-            t[10].HoldLength = 1;
-            for (int i = 11; i < t.Length; i++) t[i].EntryTime += 1.0;   // 홀드 1초
-            var p = Planner.Build(t, 1.0, false, L, o);
-            ValidateCycle(p, p.Notes.Count, "cycleHold");
-            Check(p.Holds == 1, "cycleHold 홀드 수");
-        }
-
-        // 랜덤 5000타일 (홀드·미드스핀·다중탭 섞임), 레인 정렬 켬/끔
-        foreach (bool sync in new[] { true, false })
-        {
-            var rnd = new Random(11); var tl = new List<TileData>(); double tt = -0.3;
-            for (int i = 0; i < 5000; i++)
+            var o = Prod(c.Item2);
+            var p = Planner.Build(Stream(c.Item1, 61), 1.0, false, L, o);
+            string name = (c.Item2 ? "4키기반 " : "2키기반 ") + c.Item1 + " BPM";
+            Validate(p, 60, o, name);
+            bool four = p.Notes.Any(x => x.Tier >= 4);
+            Check(four == c.Item3, name + ": " + (c.Item3 ? "4키기반이어야 함" : "2키기반이어야 함") + " " + Seq(p, 0, 8));
+            if (!c.Item3)
             {
-                tt += new[] { 0.3, 0.15, 0.1, 0.05, 0.03, 0.02, 0.01, 0.006, 0.2, 0.002, 0.012 }[rnd.Next(11)];
-                var td = new TileData { EntryTime = tt, HoldLength = -1, TapsNeeded = 1 };
-                if (rnd.Next(60) == 0) td.HoldLength = 1;
-                if (rnd.Next(80) == 0) td.MidSpin = true;
-                if (rnd.Next(150) == 0) td.TapsNeeded = 2 + rnd.Next(3);
-                tl.Add(td);
+                Check(p.Notes.All(x => L.Roles[x.Slot] == Role.Index), name + ": 2키기반은 양손 검지만 " + Seq(p, 0, 8));
+                Check(Enumerable.Range(1, 59).All(i => L.Hand[p.Notes[i].Slot] != L.Hand[p.Notes[i - 1].Slot]), name + ": 손 번갈아");
+                CheckRest(p, o, name);
             }
-            var arr = tl.ToArray();
-            for (int i = 1; i < arr.Length; i++) if (arr[i - 1].MidSpin) arr[i].EntryTime = arr[i - 1].EntryTime;
-            var p = Planner.Build(arr, 1.0, false, L, new FingerOptions { Mode = InputMode.Cycle, SyncRelease = sync });
-            ValidateCycle(p, p.Notes.Count, "cycleRandom" + sync);
-            Console.WriteLine("  랜덤 (레인 정렬 " + (sync ? "켬" : "끔") + "): " + p.Summary);
+            Console.WriteLine("  " + name + ": " + (four ? "4키기반 " : "2키기반 ") + Seq(p, 0, 8));
+        }
+
+        // 2. 한 손 묶음 = 우선순위로 손가락을 고르고 밖→안: 홑음+2동타 = 약 → 중검 (2동타+2동타 = 소약 → 중검은 32비트 짝에서)
+        {
+            var o = Prod(false);
+            var tl = new List<TileData> { Tap(-0.3) };
+            double t = 0;
+            for (int k = 0; k < 8; k++) { tl.Add(Tap(t)); tl.Add(Tap(t + 0.025)); tl.Add(Tap(t + 0.029)); t += 0.070; }
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, 24, o, "1+2");
+            string m = Motions(p, 0, 4);
+            Check(m == "오[BS] 오[= P] 왼[1] 왼[2 E]", "홑음+2동타 한 손: 약 → 중검 " + m);
+            Console.WriteLine("  홑음+2동타: " + m);
+        }
+
+        // 3. 16키 쓸기: 한 손이 소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검을 다 쓸고 반대 손 (4연타 묶음이 그 반쪽, 고수 영상)
+        {
+            var o = Prod(false);
+            var p = Planner.Build(BurstTiles(4, 0.013, 0.02, 4), 1.0, false, L, o);   // 12ms 이하로 붙으면 동타라 13ms
+            Validate(p, 16, o, "sweep16");
+            string got = string.Join(" | ", Enumerable.Range(0, 4).Select(b => BurstKeysOf(p, 4, b)));
+            Check(got == "\\ Del BS Ent | = . , P | Tab Z 1 A | 2 C Spc E", "16키 쓸기 " + got);
+            Console.WriteLine("  16키 쓸기: " + got);
+        }
+
+        // 4. 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (여러 빠르기·동타·홀드 섞인 랜덤 맵)
+        foreach (bool fb in new[] { false, true })
+        {
+            var rnd = new Random(fb ? 9 : 4); var tl = new List<TileData>(); double tt = -0.3;
+            double[] gaps = { 0.2, 0.1, 0.06, 0.045, 0.03, 0.02, 0.012, 0.008, 0.004, 0.0015 };
+            double gap = 0.06;
+            for (int i = 0; i < 4000; i++)
+            {
+                if (rnd.Next(5) == 0) gap = gaps[rnd.Next(gaps.Length)];
+                tt += gap;
+                tl.Add(new TileData { EntryTime = tt, HoldLength = rnd.Next(80) == 0 ? 1 : -1, TapsNeeded = 1, Bpm = 200, SongBpm = 200 });
+            }
+            var o = Prod(fb);
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, p.Notes.Count, o, "lone" + fb);
+            int lone = 0;
+            foreach (var x in p.Notes)
+            {
+                if ((int)L.Roles[x.Slot] < 4) continue;
+                bool ok = p.Notes.Any(y => y != x && (int)L.Roles[y.Slot] < 4 && L.Hand[y.Slot] == L.Hand[x.Slot]
+                    && ((x.Strike >= 0 && y.Strike == x.Strike) || (x.RollId >= 0 && y.RollId == x.RollId) || (x.Group >= 0 && y.Group == x.Group)));
+                if (!ok) lone++;
+            }
+            Check(lone == 0, "랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 혼자 눌린 엄지·손날 " + lone);
+            CheckSync(p, "랜덤 와이퍼 (" + (fb ? "4키기반" : "2키기반") + ")", false, 0.5);
+            Console.WriteLine("  랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 혼자 눌린 엄지·손날 " + lone + " · " + p.Summary);
         }
     }
 
@@ -1141,7 +1078,7 @@ static class Test
             Validate(p, 12, o, "style" + st);
             Console.WriteLine("  " + st + ": " + Seq(p, 0, 8));
         }
-        o.Style = RollStyle.InOut;
+        o.Style = RollStyle.OutIn;
 
         Console.WriteLine("\n[동타 (0.12초마다, 4ms 간격)]");
         foreach (int m in new[] { 2, 3, 4, 5, 6, 8, 9, 12, 16 })
@@ -1236,13 +1173,13 @@ static class Test
         }
 
         BeatTests(o);
-        CycleTests();
         LimiterTests();
         OutInTests();
         SimulTests();
         BurstTests();
         FingerRatioTests();
         PipoTests();
+        ThreeZeroTests();
         TrillTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }

@@ -271,7 +271,6 @@ namespace TabeopMacro.Game
             string line = "";
             int note = Sender.LastNote;
             if (session && plan != null && note >= 0 && note < plan.Notes.Count) line = "타법: " + plan.Notes[note].Label;
-            else if (plan != null && plan.Cycle) line = "순환 방식 · 최대 " + plan.MaxTier + "키 · 오차 0ms";
             else if (plan != null) line = "한 손 묶음 " + plan.Simul + "번 · 최대 " + plan.MaxStrike + "키 · 최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms";
             // 게임이 무시할 키가 배치에 있으면 재생 중이 아닐 때 빨갛게 알린다
             string alert = LimiterWatch.Warning.Length > 0 ? LimiterWatch.Warning : ChatterWarning;
