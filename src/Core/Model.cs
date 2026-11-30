@@ -93,6 +93,9 @@ namespace TabeopMacro.Core
         // 2키기반 → 4키기반으로 넘어가는 타일 BPM (사용자 규칙 3.0). 동작(홑음·동타) 사이 간격이 이 BPM보다 빠른 곳만 4키기반.
         //  기반 설정 2키기반 = 1200 (1200을 넘으면 4키기반), 4키기반 = 800 (800 이상이면 4키기반).
         public double FourKeyBpm = 1200;
+        // 4키기반 구간이 이어지는 동안 유지하는 타일 BPM (3.0.2). 0이면 FourKeyBpm과 같음 (유지 없음).
+        //  4키기반 설정 = 600 (800의 3/4): 질주 사이사이 조금 느린 곳도 4키로. 2키기반 설정은 유지 없음 ("어떻게든 2키")
+        public double FourKeyKeepBpm = 0;
         // 같은 키를 다시 누를 수 있는 최소 간격 (누름→누름). 0이면 제한 없음(재입력을 2ms 안에 나눔).
         // 채터 방지 모드(KeyboardChatterBlocker)가 있으면 그 임계값 + 1ms를 넣는다.
         public double RepressSec = 0;
@@ -157,6 +160,16 @@ namespace TabeopMacro.Core
         // 손 h의 그 손가락 회복 (손속에 비례)
         public double RecoveryOf(Role r, int h) { return FingerSecOf(h) * (HumanFingers ? recovery[(int)r] : 1.0); }
         public double HoldOf(Role r) { return TapSec * (HumanFingers ? hold[(int)r] : 1.0); }
+
+        // 키 누름 시간 (사용자 규칙 3.0.2): BPM이 빨라질수록 점점 짧게, 4키기반 구간은 좀 길게.
+        //  localGap = 그 음과 앞뒤 음(동타 짝 빼고) 사이 가장 짧은 간격. 100ms(600 BPM)보다 느리면 그대로(TapSec 50ms × 손가락 배수),
+        //  빨라지면 간격에 비례해서 줄이고 40%(1500 BPM 이상)에서 멈춘다. 4키기반 음은 × 1.5.
+        public double HoldRefGap = 0.100, HoldMinFactor = 0.4, HoldFourKeyFactor = 1.5;
+        public double HoldFor(Role r, double localGap, bool fourKey)
+        {
+            double f = double.IsInfinity(localGap) || localGap <= 0 ? 1.0 : Math.Max(HoldMinFactor, Math.Min(1.0, localGap / HoldRefGap));
+            return HoldOf(r) * f * (fourKey ? HoldFourKeyFactor : 1.0);
+        }
 
         // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다
         public double EffectiveErrorSec

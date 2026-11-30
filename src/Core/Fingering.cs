@@ -531,6 +531,8 @@ namespace TabeopMacro.Core
             bool onBeat = cls > 0;
             for (int q = a; q <= b && onBeat; q++) if (double.IsNaN(notes[units[q].Start].Beat)) onBeat = false;
             int size = onBeat && cls % 3 == 0 ? 3 : 4;
+            // 세 음뿐인 트릴은 4음 묶음의 앞 세 칸(중 검 중)이 아니라 질주 3연타처럼 친다 (3.0.2, GEARS OF FATE 첫 음이 중지이던 것)
+            if (b - a + 1 == 3) { size = 3; onBeat = false; }
             // 같은 키는 3·4키면 묶음마다, 6·8키면 두 묶음마다, 12·16키면 네 묶음마다 돌아온다
             double period = size * g;
             int level = period >= o.RecoveryOf(Role.Middle) ? 0
@@ -638,12 +640,19 @@ namespace TabeopMacro.Core
         //  2키기반 설정: 1200을 넘으면 4키기반 (그 아래는 어떻게든 손속을 끌어올려 2키기반)
         //  4키기반 설정: 800 이상이면 4키기반
         // 빠른 간격 양쪽 동작을 4키기반으로 하고, 4키기반 사이에 혼자 낀 동작도 4키기반으로 메운다.
+        // 질주가 이어지는 동안은 기준의 3/4(4키기반 설정이면 600)까지 느려져도 4키기반을 유지한다 (3.0.2, GEARS OF FATE 61~66초:
+        // 723 BPM 셋잇단 사이사이에 4키가 끼는 질주를 2키 ↔ 4키로 자꾸 바꾸지 않게. 밖안은 키 수 전환이 어렵다)
         static bool[] FourKeySpots(List<Unit> units, Layout layout, FingerOptions o, double split)
         {
             int c = units.Count;
             var four = new bool[c];
             for (int k = 1; k < c; k++)
                 if (o.FourKeyGap(units[k].Time - units[k - 1].Time)) four[k] = four[k - 1] = true;
+            double keep = 60.0 / Math.Min(o.FourKeyBpm, o.FourKeyKeepBpm > 0 ? o.FourKeyKeepBpm : o.FourKeyBpm);
+            for (int k = 1; k < c; k++)       // 앞으로 늘리기
+                if (!four[k] && four[k - 1] && units[k].Time - units[k - 1].Time <= keep + 1e-9) four[k] = true;
+            for (int k = c - 2; k >= 0; k--)  // 뒤로 늘리기
+                if (!four[k] && four[k + 1] && units[k + 1].Time - units[k].Time <= keep + 1e-9) four[k] = true;
             for (int k = 1; k + 1 < c; k++)
                 if (!four[k] && four[k - 1] && four[k + 1] && units[k + 1].Time - units[k - 1].Time < split) four[k] = true;
             return four;
@@ -802,6 +811,24 @@ namespace TabeopMacro.Core
                     }
                     pos = layout.Hand[cyc[0]] == hand ? 0 : 2;   // 다음 홑음은 이 손 꼬리(롤) 자리부터
                     isHead = true;
+                    // 바로 뒤 홑음이 이 손 꼬리(롤)면 동타는 롤 머리 모양 (2동타 약중 → 검, 3동타 소약중 → 검).
+                    // 이어지는 동타 모양(중검)을 그대로 쓰면 꼬리 검지와 겹친다 (3.0.2, GEARS OF FATE 65.48초)
+                    if (chain3 < 0 && m <= 3)
+                    {
+                        int tm = TailSize(notes, units, k, b, aligned, curA, shift, pos, hand, cyc, roll, layout, o);
+                        List<int> hp, tp;
+                        if (tm == 1)
+                        {
+                            GroupShape(layout, hand, m, tm, out hp, out tp);
+                            if (hp != null)
+                            {
+                                slots = hp;
+                                shape = ShapeName(layout, hp) + " 동타";
+                                pendingTail = tp; pendingTailUnit = k + 1; pendingTailHand = hand;
+                                pendingTailName = ShapeName(layout, tp);
+                            }
+                        }
+                    }
                 }
                 else
                 {
@@ -888,7 +915,8 @@ namespace TabeopMacro.Core
                     foreach (int s in (m == 1 ? layout.Inner[hand] : layout.ByPriority[hand])) if (!pref.Contains(s)) pref.Add(s);
                     foreach (int s in layout.Inner[1 - hand]) if (!pref.Contains(s)) pref.Add(s);
                     // 동타는 정한 모양 그대로, 롤의 꼬리 홑음은 규칙대로 검지 (회복은 손을 고를 때 봤다)
-                    int slot = st.Pick(pref, note, plan, m == 1 && !tail && !indexFirst, m == 1);
+                    // 정한 손가락(머리 중지·꼬리 검지)은 다시 누를 수만 있으면(회복의 절반) 그대로 쓴다 (3.0.2: 머리 중지가 덜 쉬었다고 약지로 바꾸던 것)
+                    int slot = st.Pick(pref, note, plan, false, m == 1);
                     Propose(note, slot, layout);
                     note.Tier = 4;
                     note.Section = sec;

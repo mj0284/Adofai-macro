@@ -1031,6 +1031,56 @@ static class Test
             Console.WriteLine("  2키기반 동타 박 손: " + Motions(p, 0, 8));
         }
 
+        // 3.0.2: 누름 시간은 BPM이 빨라질수록 짧게, 4키기반은 길게 / 2동타는 안쪽(검지) 레인을 길게
+        {
+            var o = Prod(false);
+            Func<Plan, int, double> holdOf = (pl, i) => { double d = 0, u = 0; foreach (var e in pl.Events) if (e.Note == i) { if (e.Down) d = e.Time; else u = e.Time; } return u - d; };
+            var slow = Planner.Build(Stream(300, 9), 1.0, false, L, o);
+            var fast = Planner.Build(Stream(1150, 41), 1.0, false, L, o);
+            double hs = holdOf(slow, 4), hf = holdOf(fast, 20);
+            Check(Math.Abs(hs - 0.9 * 0.050) < 1e-6, "느린 곳 검지 누름 시간 45ms가 아님: " + (hs * 1000).ToString("F1"));
+            Check(hf < hs * 0.6, "빠른 곳(1150 BPM)은 누름 시간이 짧아야 함: " + (hf * 1000).ToString("F1") + "ms");
+            var o4 = Prod(true);
+            var four = Planner.Build(Stream(1150, 41), 1.0, false, L, o4);
+            double h4 = Enumerable.Range(10, 20).Where(i => four.Notes[i].Sync < 0).Select(i => holdOf(four, i)).DefaultIfEmpty(0).Max();
+            Check(four.Notes.Skip(5).Take(30).All(x => x.Tier >= 4), "4키기반 1150 BPM은 4키");
+            var tl = new List<TileData> { Tap(-0.3) };
+            for (int k = 0; k < 6; k++) { tl.Add(Tap(k * 0.3)); tl.Add(Tap(k * 0.3 + 0.004)); }
+            var ch = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            for (int k = 0; k < 6; k++)
+            {
+                int a = 1 + 2 * k, b = a + 1;
+                int inner = L.Roles[ch.Notes[a].Slot] == Role.Index ? a : b, outer = inner == a ? b : a;
+                Check(holdOf(ch, inner) > holdOf(ch, outer) + 0.005, "2동타는 안쪽(검지) 레인이 길어야 함: 검 " + (holdOf(ch, inner) * 1000).ToString("F0") + " 중 " + (holdOf(ch, outer) * 1000).ToString("F0"));
+            }
+            Console.WriteLine(string.Format("  누름: 느린 검지 {0:F0}ms · 1150 BPM 2키 {1:F0}ms · 2동타 검 {2:F0}ms / 중 {3:F0}ms", hs * 1000, hf * 1000, holdOf(ch, 1) * 1000, holdOf(ch, 2) * 1000));
+        }
+
+        // 3.0.2: 4키기반 설정은 질주가 이어지면 600 BPM까지 4키 유지 (GEARS OF FATE 61~66초), 2키기반 설정은 유지 없음
+        {
+            var tl = new List<TileData> { Tap(-0.5) };
+            double t = 0;
+            for (int k = 0; k < 12; k++) { tl.Add(Tap(t)); t += 0.083; }   // 723 BPM
+            for (int k = 0; k < 8; k++) { tl.Add(Tap(t)); t += 0.06; }    // 1000 BPM
+            var o4 = Prod(true); o4.FourKeyKeepBpm = 600;
+            var p4 = Planner.Build(tl.ToArray(), 1.0, false, L, o4);
+            Validate(p4, 20, o4, "keep4");
+            Check(p4.Notes.Take(20).All(x => x.Tier >= 4), "4키기반: 1000 BPM에 붙은 723 BPM 질주도 4키 " + string.Join(",", p4.Notes.Take(12).Select(x => x.Tier)));
+            var o2 = Prod(false);
+            var p2 = Planner.Build(tl.ToArray(), 1.0, false, L, o2);
+            Check(p2.Notes.Take(10).All(x => x.Tier <= 2), "2키기반: 723 BPM은 2키 그대로");
+        }
+
+        // 3.0.2: 세 음짜리 꺾인 연타는 질주 3연타(1 2 = 왼 검 → 오 중검)
+        {
+            var o = Prod(true);
+            var beats = new List<double> { 0, 1.0, 1.25, 1.5, 3.0, 4.0 };
+            var p = Planner.Build(AtBeats(241, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "trill3");
+            string got = string.Join(" ", Enumerable.Range(1, 3).Select(i => L.Label[p.Notes[i].Slot]));
+            Check(got == "E = P", "세 음 트릴은 왼 검 → 오 중검: " + got);
+        }
+
         // 4. 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (여러 빠르기·동타·홀드 섞인 랜덤 맵)
         foreach (bool fb in new[] { false, true })
         {
@@ -1058,7 +1108,20 @@ static class Test
             // 3.0.1: 타법이 검지로 정한 음은 실제로도 검지 (키 고르기에서 중지·약지로 바꾸지 않음)
             // (롤 이름 "약지+중지 → 검지"는 롤 전체 이름이라 뺀다)
             // 손 속도 때문에 반대 손으로 옮겨진 음(그 손 검지가 막 쓰였을 수 있음)은 뺀다
-            int swapped = p.Notes.Count(x => !x.IsHold && x.Label.EndsWith("검지") && !x.Label.Contains("→") && x.Hand == L.Hand[x.Slot] && L.Roles[x.Slot] != Role.Index);
+            // 그 손 검지가 회복의 절반도 안 돼서 정말 못 누르는 자리는 뺀다 (예: 바로 앞 동타를 반대 손으로 옮긴 음이 검지를 씀)
+            var lastIdx = new Dictionary<int, double>();
+            var downAt = new double[p.Notes.Count];
+            foreach (var e in p.Events) if (e.Down) downAt[e.Note] = e.Time;
+            int swapped = 0;
+            foreach (int i in Enumerable.Range(0, p.Notes.Count).OrderBy(i => downAt[i]))
+            {
+                var x = p.Notes[i];
+                int ix = L.SlotOf[L.Hand[x.Slot], (int)Role.Index];
+                double prevIx;
+                bool free = ix < 0 || !lastIdx.TryGetValue(ix, out prevIx) || downAt[i] - prevIx >= 0.5 * o.RecoveryOf(Role.Index, L.Hand[x.Slot]) - 1e-9;
+                if (!x.IsHold && x.Label.EndsWith("검지") && !x.Label.Contains("→") && x.Hand == L.Hand[x.Slot] && L.Roles[x.Slot] != Role.Index && free) swapped++;
+                lastIdx[x.Slot] = downAt[i];
+            }
             Check(swapped == 0, "랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 검지로 정했는데 다른 손가락 " + swapped);
             CheckSync(p, "랜덤 레인 정렬 (" + (fb ? "4키기반" : "2키기반") + ")", false, 0.5);
             Console.WriteLine("  랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 혼자 눌린 엄지·손날 " + lone + " · " + p.Summary);

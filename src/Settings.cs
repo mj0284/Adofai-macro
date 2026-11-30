@@ -163,6 +163,7 @@ namespace TabeopMacro
                 Style = RollStyle.OutIn,
                 MainHand = 1,
                 FourKeyBpm = Base == 1 ? FourKeyFromBpm : TwoKeyLimitBpm,
+                FourKeyKeepBpm = Base == 1 ? FourKeyFromBpm * 0.75f : 0,   // 4키기반은 질주가 이어지면 600까지 4키 유지 (3.0.2)
                 FourKeyBase = false,
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,

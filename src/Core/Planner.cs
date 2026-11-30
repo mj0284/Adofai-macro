@@ -63,7 +63,36 @@ namespace TabeopMacro.Core
             public bool Hold;
             public bool Single;    // 재입력 없이 한 번만 누르는 탭 (손 묶음 정렬 대상)
             public int Note, Slot;
+            public double HoldLen;  // 혼자 뗄 때 누르고 있는 시간 (BPM·4키기반·2동타 안쪽에 따라, 3.0.2)
             public double NextDown = double.PositiveInfinity; // 같은 키를 다음에 누르는 시각
+        }
+
+        // 음마다 누르고 있는 시간 (사용자 규칙 3.0.2): BPM이 빨라질수록 짧게(FingerOptions.HoldFor), 4키기반 음은 길게,
+        // 한 손 2동타는 안쪽(검지 쪽) 레인을 길게, 바깥 레인을 짧게
+        static double[] HoldLengths(List<Note> notes, Layout layout, FingerOptions o)
+        {
+            int n = notes.Count;
+            var len = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (notes[i].Slot < 0) continue;
+                // 앞뒤 음과의 간격 (같은 동타 짝은 건너뛴다)
+                double g = double.PositiveInfinity, t = notes[i].Time;
+                for (int k = i - 1; k >= 0; k--) { double d = t - notes[k].Time; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
+                for (int k = i + 1; k < n; k++) { double d = notes[k].Time - t; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
+                len[i] = o.HoldFor(layout.Roles[notes[i].Slot], g, notes[i].Tier >= 4);
+            }
+            // 한 손 2동타: 안쪽 키 × 1.35, 바깥 키 × 0.75 ("2동타는 안이 굵고 밖이 짧은 레인")
+            for (int i = 0; i + 1 < n; i++)
+            {
+                Note a = notes[i], b = notes[i + 1];
+                if (a.Chord < 0 || a.Chord != b.Chord || (i + 2 < n && notes[i + 2].Chord == a.Chord) || (i > 0 && notes[i - 1].Chord == a.Chord)) continue;
+                if (a.Slot < 0 || b.Slot < 0 || layout.Hand[a.Slot] != layout.Hand[b.Slot]) continue;
+                bool aInner = Layout.SpatialRank(layout.Roles[a.Slot]) < Layout.SpatialRank(layout.Roles[b.Slot]);
+                len[aInner ? i : i + 1] *= 1.35;
+                len[aInner ? i + 1 : i] *= 0.75;
+            }
+            return len;
         }
 
         // 타격마다 누름/뗌 시각을 정한다. 같은 키를 다시 누르기 전에 반드시 뗀다.
@@ -75,6 +104,7 @@ namespace TabeopMacro.Core
             var uses = new List<Use>[slotCount];
             for (int s = 0; s < slotCount; s++) uses[s] = new List<Use>();
             var useOf = new Use[notes.Count];
+            double[] holdLen = HoldLengths(notes, layout, o);
 
             // 누르는 시각: 각자 타일 시각. 앞 음과 SimulGapSec 이하로 붙은 초고속 동타만 손에 상관없이 한 순간(가운데)에 같이.
             // 그렇게 붙은 덩어리가 동타 폭(ChordSpanSec)보다 길면 동타가 아니라 초고속 연타라 각자 제 시각.
@@ -154,7 +184,7 @@ namespace TabeopMacro.Core
                         : roundTime != null ? roundTime[Math.Min(rounds - 1, Math.Max(0, note.Round))]
                         : first + note.Round * delta;
                     note.Press = down - off;
-                    var u = new Use { Down = down, Note = idx, Slot = note.Slot, Single = rounds == 1 };
+                    var u = new Use { Down = down, Note = idx, Slot = note.Slot, Single = rounds == 1, HoldLen = holdLen[idx] };
                     useOf[idx] = u;
                     if (note.Round < rounds - 1)
                     {
@@ -169,8 +199,8 @@ namespace TabeopMacro.Core
                     }
                     else
                     {
-                        // 사람 손가락 모델: 손가락마다 누르고 있는 시간이 다르다
-                        u.Up = down + o.HoldOf(layout.Roles[note.Slot]) + (wiper ? (lastRoundCount - 1 - pos) * 0.0002 : 0);
+                        // 사람 손가락 모델: 손가락마다 누르고 있는 시간이 다르다 (BPM·4키기반·2동타 안쪽에 따라, 3.0.2)
+                        u.Up = down + holdLen[idx] + (wiper ? (lastRoundCount - 1 - pos) * 0.0002 : 0);
                         pos++;
                     }
                     uses[note.Slot].Add(u);
@@ -358,14 +388,15 @@ namespace TabeopMacro.Core
                 lastDown = Math.Max(lastDown, u.Down);
                 firstDown = Math.Min(firstDown, u.Down);
                 next = Math.Min(next, u.NextDown);
-                natural = Math.Max(natural, u.Down + o.HoldOf(layout.Roles[u.Slot]));
+                natural = Math.Max(natural, u.Down + u.HoldLen);
                 wiper &= plan.Notes[i].Wiper;
             }
             double span = lastDown - firstDown;
             // 와이퍼 (고수 밖안 영상 16키·8키): 마지막(안쪽) 키는 누르고 50~67ms 뒤에 떼고, 앞서 누른 바깥 키일수록
             // 누른 간격의 절반만큼씩 늦게 뗀다 (8키 누름 0·17·50·67ms → 뗌 133·133·133·167ms).
             // 같은 시각 묶음: 묶음에서 가장 늦게 자연스럽게 떼는 시각에 다 같이 뗀다
-            double h = o.TapSec, r = wiper ? WiperRatio : 0;
+            double h = useOf[group[group.Count - 1]].HoldLen, r = wiper ? WiperRatio : 0;
+            foreach (int i in group) if (useOf[i].Down >= lastDown - 1e-9) h = useOf[i].HoldLen;   // 마지막(안쪽) 키의 누름 시간
             double up = wiper ? lastDown + h + span * r : natural;   // 와이퍼면 가장 바깥(먼저 누른) 키를 떼는 시각
             if (!double.IsPositiveInfinity(next))
             {
