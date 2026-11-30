@@ -108,17 +108,20 @@ static class Test
         var down = new Dictionary<int, double>(); var up = new Dictionary<int, double>();
         foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
         var holdEnds = Enumerable.Range(0, p.Notes.Count).Where(i => p.Notes[i].IsHold).Select(i => up[i]).ToList();
-        Func<int, bool> cand = i => !p.Notes[i].IsHold && (p.Notes[i].Tier >= 2 || p.Notes[i].Burst)
+        Func<int, bool> cand = i => !p.Notes[i].IsHold && (p.Notes[i].Tier == 4 || p.Notes[i].Tier == 6 || p.Notes[i].Tier == 8 || p.Notes[i].Burst)
             && p.Strikes[p.Notes[i].Strike].Rounds == 1;
         var groups = Enumerable.Range(0, p.Notes.Count).Where(i => p.Notes[i].Sync >= 0).GroupBy(i => p.Notes[i].Sync)
             .Select(g => g.OrderBy(i => down[i]).ThenBy(i => i).ToList()).OrderBy(g => down[g[0]]).ToList();
         int bad = 0;
         foreach (var g in groups)
         {
-            // 와이퍼 (사용자 규칙 3.0): 누른 순서의 거꾸로 뗀다 (먼저 누른 바깥 키를 가장 늦게), 안쪽 키도 1ms 이상 누름
-            double u0 = up[g[0]], last = g.Max(i => down[i]), uMin = g.Min(i => up[i]);
-            bool ok = g.Count >= 2 && g.All(i => cand(i));
-            for (int q = 1; q < g.Count; q++) ok &= up[g[q]] <= up[g[q - 1]] + 1e-9 || down[g[q]] == down[g[q - 1]];
+            // 같은 시각 묶음 (원래 규칙, 3.0.1): 다 같은 시각에 뗀다.
+            // 와이퍼 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키): 누른 순서의 거꾸로 (먼저 누른 바깥 키를 가장 늦게), 안쪽 키도 1ms 이상 누름
+            double u0 = up[g[0]], last = g.Max(i => down[i]);
+            bool wiper = g.All(i => p.Notes[i].Wiper);
+            bool ok = g.Count >= 2 && g.All(i => cand(i)) && (wiper || g.All(i => !p.Notes[i].Wiper));
+            if (wiper) for (int q = 1; q < g.Count; q++) ok &= up[g[q]] <= up[g[q - 1]] + 1e-9 || down[g[q]] == down[g[q - 1]];
+            else ok &= g.All(i => up[i] == u0);
             ok &= g.All(i => up[i] >= down[i] + 0.001 - 1e-9);
             ok &= g.Select(i => L.Hand[p.Notes[i].Slot]).Distinct().Count() == 1;
             ok &= g.Select(i => p.Notes[i].Slot).Distinct().Count() == g.Count;
@@ -207,7 +210,7 @@ static class Test
                 N, bpm, bpm * N / 4, label, Motions(p, Math.Max(0, start), N / 2 > 8 ? 8 : Math.Max(3, N / 8 * 2)), p.MaxErrorMs));
         }
 
-        // 동타 규칙: 2동타 기본 검지+중지, 같은 손이 0.13초 안에 다시 동타면 소지+약지 (3.0 우선순위). 동타는 손을 번갈아 (오 4 왼 4)
+        // 동타 규칙: 2동타 기본 검지+중지, 같은 손이 손속을 넘겨 0.13초 안에 다시 동타면 중지+약지 / 검지+엄지. 동타는 손을 번갈아 (오 4 왼 4)
         foreach (var c in new[] { Tuple.Create(2, 0.1, "2동타 0.1초마다 (보통)"), Tuple.Create(2, 0.05, "2동타 0.05초마다 (매우 빠름)"), Tuple.Create(4, 0.15, "4동타 0.15초마다"), Tuple.Create(4, 0.19, "4동타 0.19초마다 (구간 끊김)") })
         {
             int m = c.Item1, cnt = 8;
@@ -222,7 +225,7 @@ static class Test
             if (m == 4) Check(roles.All(r => r == "IMRP"), c.Item3 + ": 한 손 검지·중지·약지·소지여야 함 " + string.Join(",", roles.Distinct()));
             if (m == 2 && c.Item2 >= 0.1) Check(roles.All(r => r == "IM"), c.Item3 + ": 검지+중지여야 함 " + string.Join(",", roles.Distinct()));
             // 사용자 규칙 3.0 손가락 우선순위: 같은 손이 회복 전에 다시 동타면 중지+검지 / 소지+약지를 번갈아
-            if (m == 2 && c.Item2 < 0.1) Check(roles.Skip(2).All(r => r == "IM" || r == "RP") && roles.Contains("RP"), c.Item3 + ": 중지+검지 / 소지+약지여야 함 " + string.Join(",", roles.Distinct()));
+            if (m == 2 && c.Item2 < 0.1) Check(roles.Skip(2).All(r => r == "MR" || r == "IT"), c.Item3 + ": 중지+약지 / 검지+엄지여야 함 " + string.Join(",", roles.Distinct()));
             Console.WriteLine("  " + c.Item3 + ": " + Motions(p, 0, 6) + "   (" + p.Notes[m * 3].Label + ")");
         }
 
@@ -340,7 +343,7 @@ static class Test
             foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
             foreach (var hand in new[] { new[] { 0, 1, 2, 3 }, new[] { 4, 5, 6, 7 } })
             {
-                Check(Enumerable.Range(1, 3).All(i => up[hand[i]] <= up[hand[i - 1]] + 1e-9), "8연타 손마다 안쪽부터 떼야 함 (와이퍼)");
+                Check(hand.Select(i => up[i]).Distinct().Count() == 1, "8연타 손마다 같은 시각에 떼야 함");
                 var len = hand.Select(i => up[i] - down[i]).ToList();
                 Check(Enumerable.Range(1, 3).All(i => len[i] < len[i - 1]), "8연타 레인이 밖→안으로 짧아져야 함");
             }
@@ -550,7 +553,7 @@ static class Test
                 Validate(p, 128, o, "outin32 " + bpm);
                 int start = p.Strikes.FindIndex(s => p.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
                 string m = Motions(p, start, 4);
-                Check(m == "오[\\ BS] 오[= P] 왼[Tab 1] 왼[2 E]", "밖안 32비트 " + bpm + ": " + m);
+                Check(m == "오[BS =] 오[P ,] 왼[1 2] 왼[E Spc]", "밖안 32비트 " + bpm + ": " + m);
                 Console.WriteLine("  곡 " + bpm + " BPM: " + m + " | " + Motions(p, start + 4, 4));
             }
         }
@@ -963,7 +966,7 @@ static class Test
     //  손가락 우선순위 검 > 중 > 약 > 소 > 엄지 > 손날 · 엄지·손날은 손가락과 함께만 · 와이퍼 떼기 · 16키 쓸기
     static FingerOptions Prod(bool fourBase)
     {
-        return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200 };
+        return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200, TapSec = 0.050 };
     }
 
     static void ThreeZeroTests()
@@ -1010,6 +1013,24 @@ static class Test
             Console.WriteLine("  16키 쓸기: " + got);
         }
 
+        // 3.0.1: 2키기반 동타는 이어지지 않아도 정박 오른손 · 엇박 왼손, 손가락은 검지+중지
+        {
+            var o = Prod(false);
+            const double song = 230;
+            var beats = new List<double> { 0, 1.0, 1.5, 2.5, 2.5 + 0.01, 3.0, 4.0, 4.0 + 0.01, 4.5, 5.0 };
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "beatChord");
+            Note c1 = p.Notes[3], c1b = p.Notes[4], c2 = p.Notes[6], c2b = p.Notes[7];
+            Check(c1.Chord >= 0 && c1.Chord == c1b.Chord && L.Hand[c1.Slot] == 0 && L.Hand[c1b.Slot] == 0, "엇박(2.5박) 동타는 왼손: " + L.Label[c1.Slot] + " " + L.Label[c1b.Slot]);
+            Check(c2.Chord >= 0 && c2.Chord == c2b.Chord && L.Hand[c2.Slot] == 1 && L.Hand[c2b.Slot] == 1, "정박(4박) 동타는 오른손: " + L.Label[c2.Slot] + " " + L.Label[c2b.Slot]);
+            foreach (var pr in new[] { new[] { c1, c1b }, new[] { c2, c2b } })
+            {
+                var roles = pr.Select(x => L.Roles[x.Slot]).OrderBy(r => r).ToArray();
+                Check(roles[0] == Role.Index && roles[1] == Role.Middle, "2키기반 동타는 검지+중지: " + string.Join(" ", pr.Select(x => L.Label[x.Slot])));
+            }
+            Console.WriteLine("  2키기반 동타 박 손: " + Motions(p, 0, 8));
+        }
+
         // 4. 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (여러 빠르기·동타·홀드 섞인 랜덤 맵)
         foreach (bool fb in new[] { false, true })
         {
@@ -1034,7 +1055,12 @@ static class Test
                 if (!ok) lone++;
             }
             Check(lone == 0, "랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 혼자 눌린 엄지·손날 " + lone);
-            CheckSync(p, "랜덤 와이퍼 (" + (fb ? "4키기반" : "2키기반") + ")", false, 0.5);
+            // 3.0.1: 타법이 검지로 정한 음은 실제로도 검지 (키 고르기에서 중지·약지로 바꾸지 않음)
+            // (롤 이름 "약지+중지 → 검지"는 롤 전체 이름이라 뺀다)
+            // 손 속도 때문에 반대 손으로 옮겨진 음(그 손 검지가 막 쓰였을 수 있음)은 뺀다
+            int swapped = p.Notes.Count(x => !x.IsHold && x.Label.EndsWith("검지") && !x.Label.Contains("→") && x.Hand == L.Hand[x.Slot] && L.Roles[x.Slot] != Role.Index);
+            Check(swapped == 0, "랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 검지로 정했는데 다른 손가락 " + swapped);
+            CheckSync(p, "랜덤 레인 정렬 (" + (fb ? "4키기반" : "2키기반") + ")", false, 0.5);
             Console.WriteLine("  랜덤 (" + (fb ? "4키기반" : "2키기반") + "): 혼자 눌린 엄지·손날 " + lone + " · " + p.Summary);
         }
     }

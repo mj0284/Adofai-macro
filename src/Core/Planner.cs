@@ -48,7 +48,7 @@ namespace TabeopMacro.Core
             }
             if (plan.Simul > 0) parts.Add("한 손 묶음 " + plan.Simul + "번(최대 " + plan.MaxStrike + "키" + (plan.MaxRounds > 1 ? ", 재입력 ×" + plan.MaxRounds : "") + ")");
             if (plan.ThumbStrikes + plan.PalmStrikes > 0) parts.Add("엄지 " + plan.ThumbStrikes + " · 손날 " + plan.PalmStrikes);
-            if (plan.SyncedGroups > 0) parts.Add("와이퍼 " + plan.SyncedGroups + "묶음");
+            if (plan.SyncedGroups > 0) parts.Add("레인 정렬 " + plan.SyncedGroups + "묶음" + (plan.WiperGroups > 0 ? " (와이퍼 " + plan.WiperGroups + ")" : ""));
             if (plan.LoneThumbFixes > 0) parts.Add("혼자 쓰던 엄지·손날 → 손가락 " + plan.LoneThumbFixes);
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
             if (plan.CapBroken > 0) parts.Add("손 속도 초과 " + plan.CapBroken);
@@ -224,9 +224,10 @@ namespace TabeopMacro.Core
             return events.ToArray();
         }
 
-        // 손 묶음 와이퍼 (사용자 규칙 3.0, 고수 밖안 영상): 한 손이 한 주기 안에 누른 키들(같은 키가 다시 나오기 전까지)은
-        // 밖→안으로 누른 순서의 거꾸로 뗀다 (먼저 누른 바깥 키를 가장 늦게). 레인이 손마다 가운데가 맞는 피라미드가 된다.
-        // 가장 늦게 떼는 시각 = 묶음 안에서 가장 늦게 자연스럽게 떼는 시각(또는 대칭에 필요한 만큼), 단 묶음의 어떤 키도 다시 누르기 전.
+        // 손 묶음 떼기 (키뷰어 레인). 4·6·8키 구간·질주·짝: 한 손이 한 주기 안에 누른 키들(같은 키가 다시 나오기 전까지)은
+        // 누르는 시각은 달라도 떼는 시각을 같게 한다 → 키뷰어 레인의 끝이 한 줄로 맞는다 (2.2, 3.0.1에서 사용자가 되돌림).
+        // 떼는 시각 = 묶음 안에서 가장 늦게 자연스럽게 떼는 시각, 단 묶음의 어떤 키도 다시 누르기 전.
+        // 4연타가 8키·16키로 늘어난 질주와 4음 트릴 8키·16키(Note.Wiper)만 와이퍼: 밖→안으로 누른 순서의 거꾸로 뗀다 (3.0 고수 밖안 영상).
         // 묶음은 타격 단위로 만든다 (한 순간에 함께 누른 키는 늘 같은 묶음). 이럴 때 묶음을 끊는다:
         //  - 그 손이 묶음에 이미 있는 키를 다시 누를 때 (한 주기 끝)
         //  - 구간이 바뀔 때, 홀드가 나올 때 (양손 모두)
@@ -276,8 +277,8 @@ namespace TabeopMacro.Core
                     if (n.IsHold) hold = true;
                     if (sec == int.MinValue) sec = n.Section;
                     else if (n.Section != sec) { other = true; sec = Math.Max(sec, n.Section); }
-                    // 2키 이상 구간(동타·롤·4키기반·짝·질주)은 손마다 와이퍼로 뗀다. 1키(혼자 떨어진 음)는 그대로
-                    bool ok = u.Single && !n.IsHold && (n.Tier >= 2 || n.Burst) && layout.Hand[n.Slot] == h;
+                    // 4·6·8키 구간(4키기반·질주+동타·짝)과 질주·트릴 (원래 규칙). 1·2키 구간, 12·16키 짝, 홀드, 재입력은 그대로
+                    bool ok = u.Single && !n.IsHold && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8 || n.Burst) && layout.Hand[n.Slot] == h;
                     if (ok) cand.Add(i); else other = true;
                 }
 
@@ -299,11 +300,31 @@ namespace TabeopMacro.Core
                     foreach (int i in cand)
                         foreach (int j in g)
                             if (notes[j].Slot == notes[i].Slot) { repeat = true; break; }
-                    // 밖안 쓸기가 다시 바깥 손가락으로 돌아가면 새 바퀴 (한 바퀴 중간에서 묶음이 시작돼 레인이 꼬이지 않게)
+                    // 와이퍼 묶음과 같은 시각 묶음은 섞지 않는다
+                    bool wiper = true;
+                    foreach (int i in cand) wiper &= notes[i].Wiper;
+                    bool kind = g.Count > 0 && notes[g[0]].Wiper != wiper;
+                    // 와이퍼: 밖안 쓸기가 다시 바깥 손가락으로 돌아가면 새 바퀴 (한 바퀴 중간에서 묶음이 시작돼 레인이 꼬이지 않게)
                     int minRank = int.MaxValue, maxRank = int.MinValue;
                     foreach (int i in cand) { int r = SweepRank(layout.Roles[notes[i].Slot]); minRank = Math.Min(minRank, r); maxRank = Math.Max(maxRank, r); }
-                    bool restart = g.Count > 0 && minRank < lastRank[h];
-                    if (g.Count > 0 && (repeat || restart || first[s] - handLast[h] > o.SplitSec))
+                    bool restart = wiper && g.Count > 0 && minRank < lastRank[h];
+                    // 새 손 동작(롤·짝의 첫 음)이 시작되면 새 묶음: 묶음이 한 바퀴 중간(32비트 검엄)부터 시작돼
+                    // 앞 바퀴 키를 오래 누르고 다음 바퀴 키를 금방 떼지 않게
+                    bool motionHead = false;
+                    if (g.Count > 0)
+                        foreach (int i in cand)
+                        {
+                            Note n = notes[i];
+                            if (n.RollTail) continue;
+                            bool newRoll = n.RollId >= 0, newPair = n.Group >= 0;
+                            foreach (int j in g)
+                            {
+                                if (n.RollId >= 0 && notes[j].RollId == n.RollId) newRoll = false;
+                                if (n.Group >= 0 && notes[j].Group == n.Group) newPair = false;
+                            }
+                            if (newRoll || newPair) { motionHead = true; break; }
+                        }
+                    if (g.Count > 0 && (repeat || kind || restart || motionHead || first[s] - handLast[h] > o.SplitSec))
                     {
                         Close(g, plan, useOf, layout, o, holdEnds);
                         g.Clear();
@@ -329,19 +350,23 @@ namespace TabeopMacro.Core
         static void Close(List<int> group, Plan plan, Use[] useOf, Layout layout, FingerOptions o, List<double> holdEnds)
         {
             if (group.Count < 2) return;
-            double lastDown = double.NegativeInfinity, firstDown = double.PositiveInfinity, next = double.PositiveInfinity;
+            bool wiper = true;
+            double lastDown = double.NegativeInfinity, firstDown = double.PositiveInfinity, next = double.PositiveInfinity, natural = double.NegativeInfinity;
             foreach (int i in group)
             {
                 Use u = useOf[i];
                 lastDown = Math.Max(lastDown, u.Down);
                 firstDown = Math.Min(firstDown, u.Down);
                 next = Math.Min(next, u.NextDown);
+                natural = Math.Max(natural, u.Down + o.HoldOf(layout.Roles[u.Slot]));
+                wiper &= plan.Notes[i].Wiper;
             }
             double span = lastDown - firstDown;
-            // 고수 밖안 영상(16키·8키): 마지막(안쪽) 키는 누르고 50~67ms 뒤에 떼고, 앞서 누른 바깥 키일수록
+            // 와이퍼 (고수 밖안 영상 16키·8키): 마지막(안쪽) 키는 누르고 50~67ms 뒤에 떼고, 앞서 누른 바깥 키일수록
             // 누른 간격의 절반만큼씩 늦게 뗀다 (8키 누름 0·17·50·67ms → 뗌 133·133·133·167ms).
-            double h = o.TapSec, r = WiperRatio;
-            double up = lastDown + h + span * r;   // 가장 바깥(먼저 누른) 키를 떼는 시각
+            // 같은 시각 묶음: 묶음에서 가장 늦게 자연스럽게 떼는 시각에 다 같이 뗀다
+            double h = o.TapSec, r = wiper ? WiperRatio : 0;
+            double up = wiper ? lastDown + h + span * r : natural;   // 와이퍼면 가장 바깥(먼저 누른) 키를 떼는 시각
             if (!double.IsPositiveInfinity(next))
             {
                 // 묶음의 키를 다시 누르기 전까지 남은 시간의 40%는 비워 둔다 → 레인이 이어져 한 줄로 보이지 않는다
@@ -354,6 +379,17 @@ namespace TabeopMacro.Core
             if (lo < holdEnds.Count) up = Math.Min(up, holdEnds[lo] - 0.0005);
 
             if (up < lastDown + 0.001) return; // 다음 누름이 너무 가까우면 맞추지 않는다
+            if (!wiper)
+            {
+                int sid = plan.SyncedGroups++;
+                foreach (int i in group)
+                {
+                    useOf[i].Up = up;
+                    useOf[i].FixedUp = true;
+                    plan.Notes[i].Sync = sid;
+                }
+                return;
+            }
             // 시간이 모자라면 안쪽 키 누름 시간(h)부터 줄이고(WiperInnerHold까지), 그래도 모자라면 간격 비율(r)을 줄인다
             double room = up - lastDown;
             if (room < h + span * r - 1e-9)
@@ -362,6 +398,7 @@ namespace TabeopMacro.Core
                 if (h + span * r > room) r = span > 1e-9 ? Math.Max(0, (room - h) / span) : 0;
             }
             int id = plan.SyncedGroups++;
+            plan.WiperGroups++;
             foreach (int i in group)
             {
                 // 누른 순서의 거꾸로: 늦게 누른 안쪽 키부터 뗀다
@@ -411,9 +448,13 @@ namespace TabeopMacro.Core
                         int h = layout.Hand[n.Slot];
                         var taken = new HashSet<int>();
                         if (n.Strike >= 0) foreach (int j in plan.Strikes[n.Strike].Notes) if (j != i && notes[j].Slot >= 0) taken.Add(notes[j].Slot);
+                        // 손가락 우선순위대로 (검지 → 중지 → 약지 → 소지): 다시 누를 수 있으면(회복의 절반) 그 손가락, 없으면 가장 오래 쉰 손가락
                         int best = -1;
                         foreach (int s in layout.Inner[h])
-                            if (!taken.Contains(s) && (best < 0 || lastDown[s] < lastDown[best])) best = s;
+                            if (!taken.Contains(s) && n.Time - lastDown[s] >= 0.5 * o.RecoveryOf(layout.Roles[s], h)) { best = s; break; }
+                        if (best < 0)
+                            foreach (int s in layout.Inner[h])
+                                if (!taken.Contains(s) && (best < 0 || lastDown[s] < lastDown[best])) best = s;
                         if (best >= 0)
                         {
                             n.Slot = best;

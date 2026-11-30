@@ -167,7 +167,7 @@ namespace TabeopMacro
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,
                 ChordSpanSec = 0.035,
-                TapSec = 0.060,
+                TapSec = 0.050,   // 키 누름 시간 (3.0.1: 60 → 50ms, 사용자 "소폭 줄여줘")
                 OffsetSec = 0,
                 LeftBpm = HandBpm,
                 RightBpm = HandBpm,

@@ -37,6 +37,7 @@ namespace TabeopMacro.Core
         public bool RollTail;        // 롤의 마지막 1키 (동타를 친 손이 그대로 친다)
         public bool Burst;           // 질주식 묶음의 음: 일직선 질주(2.9) 또는 트릴(2.9.2). 묶음 크기·빠르기로 키 수, 손마다 밖→안, 레인 정렬
         public bool Trill;           // 각도 트릴의 음 (사용자 규칙 2.9.2: 꺾인 각도로 공이 도는 빠른 연타, 3음 = 3·6·12키 / 4음 = 4·8·16키)
+        public bool Wiper;           // 와이퍼로 뗄 음 (사용자 규칙 3.0.1: 4연타가 8키·16키로 늘어난 질주와 4음 트릴 8키·16키만. 나머지 손 묶음은 같은 시각에 뗀다)
         public double Angle = double.NaN; // 앞 타일에서 이 타일까지 공이 도는 각도(도). 180 = 일직선, 90·45·30 … = 꺾임. 모르면 NaN
         public string Label = "";    // 오버레이에 보여 줄 타법 이름
         public bool IsHold { get { return Release >= 0; } }
@@ -79,6 +80,7 @@ namespace TabeopMacro.Core
         public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
         public string Summary = "";
+        public int WiperGroups;      // 그중 와이퍼로 뗀 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키)
         public int LoneThumbFixes;   // 엄지·손날이 손가락 없이 혼자 눌리려던 것을 손가락으로 바꾼 수 (3.0 사용자 규칙)
         public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
     }
@@ -127,8 +129,8 @@ namespace TabeopMacro.Core
         // 끄면 각도와 상관없이 예전처럼 (짝 타법·4구간 흐름을 따로 검사하는 테스트용, 설정 창에는 없음)
         public bool Trills = true;
         public bool PairExact = false;    // 짝을 각 타일 시각 그대로 (끄면 한 순간에 동타)
-        // 와이퍼 떼기 (사용자 규칙 3.0, 고수 밖안 영상): 한 손이 한 바퀴 동안 밖→안으로 누른 키를 안쪽부터 뗀다.
-        // 먼저 누른 바깥 키를 가장 늦게 떼서 키뷰어 레인이 손마다 가운데가 맞는 피라미드가 된다.
+        // 손 묶음 떼기 (키뷰어 레인): 4·6·8키 구간·질주·짝은 손마다 같은 시각에 뗀다 (2.2부터, 3.0.1에서 사용자가 되돌림).
+        // 4연타가 8키·16키로 늘어난 질주와 4음 트릴 8키·16키(Note.Wiper)만 와이퍼: 밖→안으로 누른 키를 안쪽부터 (3.0 고수 밖안 영상)
         public bool SyncRelease = true;
 
         // 동작 사이 간격이 4키기반으로 넘어가는 간격보다 짧은지

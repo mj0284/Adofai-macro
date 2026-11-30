@@ -5,12 +5,13 @@ static class Sim { static void Main(string[] a) {
   Console.OutputEncoding = System.Text.Encoding.UTF8;
   var ci = CultureInfo.InvariantCulture;
   var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci), Auto = q.Length > 4 && q[4] == "1", SongBpm = q.Length > 5 ? double.Parse(q[5], ci) : 0 }).ToArray();
-  // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), BASE=4 (4키기반으로),
+  // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), BASE=4 / BASE=2 (기반 바꿔 보기),
   //            LIMITER=KeyboardChatterBlocker의 Setting.json 경로 (키 제한·채터 임계값에 걸리는 입력 찾기)
   string err; Layout L; FingerOptions o;
   string sp = Environment.GetEnvironmentVariable("SETTINGS");
   var st0 = string.IsNullOrEmpty(sp) ? new TabeopMacro.Settings() : TabeopMacro.Settings.Load(sp);
   if (Environment.GetEnvironmentVariable("BASE") == "4") st0.Base = 1;
+  if (Environment.GetEnvironmentVariable("BASE") == "2") st0.Base = 0;
   L = Layout.Parse(st0.LeftKeys, st0.RightKeys, st0.LeftThumb, st0.RightThumb, st0.LeftPalm, st0.RightPalm, st0.MaxKeys, out err);
   if (L == null) { Console.WriteLine("키 배치 오류: " + err); return; }
   o = st0.ToOptions();
