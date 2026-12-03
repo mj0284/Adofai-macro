@@ -758,7 +758,8 @@ static class Test
             Console.WriteLine("  빠른 동타+1키: " + Motions(p, 1, 8));
         }
 
-        // 3. 16분 동타 연속 (4키기반 구간의 동타 이어짐): 반 박 칸의 앞자리(x.0, x.5) 오른손, 뒷자리(x.25, x.75) 왼손
+        // 3. 16분 동타 연속 (4키기반 구간의 동타 이어짐, 3.0.6 사용자 "지퍼처럼 2+2로", 지퍼 GEARS OF FATE 76초):
+        //    박 안 같은 손 칸의 두 동타를 한 손 약중 → 검엄 짝으로 (0.25·0.5 왼손, 0.75·1.0 오른손). 짝이 없는 첫 2.0박 동타는 오른손
         {
             var beats = new List<double> { 0 };
             for (int k = 0; k < 10; k++) { double t = 2 + k * 0.25; beats.Add(t); beats.Add(t + 1.0 / 24); }
@@ -769,7 +770,15 @@ static class Test
             {
                 Note a = p.Notes[1 + 2 * k], b = p.Notes[2 + 2 * k];
                 Check(L.Hand[a.Slot] == L.Hand[b.Slot], name + " " + k + " 동타가 한 손이 아님");
-                Check(L.Hand[a.Slot] == (k % 2 == 0 ? 1 : 0), name + " " + k + ": " + (k % 2 == 0 ? "앞자리 오른손" : "뒷자리 왼손"));
+                int want = k == 0 ? 1 : ((k - 1) / 2) % 2 == 0 ? 0 : 1;
+                Check(L.Hand[a.Slot] == want, name + " " + k + ": " + (want == 1 ? "오른손" : "왼손") + "이어야 함");
+                if (k >= 1 && k <= 8)
+                {
+                    bool head = (k - 1) % 2 == 0;
+                    var rs = new[] { L.Roles[a.Slot], L.Roles[b.Slot] }.OrderBy(r => r).ToArray();
+                    Check(head ? rs[0] == Role.Middle && rs[1] == Role.Ring : rs[0] == Role.Index && rs[1] == Role.Thumb1,
+                        name + " " + k + ": " + (head ? "약중" : "검엄") + "이어야 함 " + L.Label[a.Slot] + " " + L.Label[b.Slot]);
+                }
             }
             CheckRest(p, o4, name);
             Console.WriteLine("  16분 동타 연속: " + Motions(p, 1, 6));

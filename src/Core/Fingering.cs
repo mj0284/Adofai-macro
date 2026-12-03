@@ -900,6 +900,17 @@ namespace TabeopMacro.Core
                     // 양손 동타: 정박(박의 앞자리) 오른손, 엇박 왼손 (사용자 규칙 2.9.2)
                     int bh = ChainHand(notes, units, k, a, b, main, layout, o, handAt);
                     if (bh >= 0) hand = bh;
+                    // 16분 동타 짝 머리는 박 칸 손 (3.0.6): 그 손이 한 손 간격(손속)만 쉬었으면 그 손.
+                    // (바로 앞 32비트 짝처럼 뒤 단계가 손을 바꾸는 음 때문에 손 차례가 박 칸과 반대로 밀리지 않게, CAT ROTATION 75초)
+                    //  바로 앞 동작이 이미 그 손이면 짝을 짓지 않는다 (한 손이 세 동작을 잇달아 치게 됨 → 예전처럼 동타마다 번갈아)
+                    bool winPair = false;
+                    if (m == 2 && WindowChordPair(notes, units, k, b, roll, o))
+                    {
+                        int wh = BeatWindowHand(notes[unit.Start].Beat, main);
+                        winPair = wh >= 0 && layout.Inner[wh].Count > 0 && t - handAt[wh] >= o.HandSecOf(wh) - 1e-9
+                            && !(prevK >= 0 && prevHand == wh && t - units[prevK].Time < o.FingerSec);
+                        if (winPair) hand = wh;
+                    }
                     if (t - handAt[hand] < o.HandSecOf(hand) - 1e-9 && t - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9 && layout.Inner[1 - hand].Count > 0)
                         hand = 1 - hand;
                     string nm;
@@ -940,7 +951,7 @@ namespace TabeopMacro.Core
                     // 이어지는 동타 모양(중검)을 그대로 쓰면 꼬리 검지와 겹친다 (3.0.2, GEARS OF FATE 65.48초)
                     if (chain3 < 0 && m <= 3)
                     {
-                        int tm = k < b && sweepEnd[k + 1 - a] >= 0 ? 0 : TailSize(notes, units, k, b, aligned, curA, shift, pos, hand, cyc, roll, layout, o);
+                        int tm = k < b && sweepEnd[k + 1 - a] >= 0 ? 0 : TailSize(notes, units, k, b, aligned, curA, shift, pos, hand, cyc, roll, layout, o, winPair);
                         List<int> hp, tp;
                         if (tm == 1 || (tm == 2 && m == 2))
                         {
@@ -1134,6 +1145,35 @@ namespace TabeopMacro.Core
             return false;
         }
 
+        // 16분 동타 줄의 박 칸 짝 (3.0.6): k, k+1이 2동타이고 박 안 같은 손 칸이며, 뒤 동타가 롤 머리가 아니고,
+        //  짝 뒤에 이어지는 동타가 혼자 남지 않을 때 (다음 짝 머리이거나 동타+1키 롤 머리이거나, 혼자 남아도 그 뒤에 동타가 안 이어짐).
+        //  혼자 남으면 손 차례가 박 칸과 반대로 밀려 그 뒤 구간 전체가 어긋난다 (CAT ROTATION 18초: 동타 3개 → 동타+1키 롤 줄)
+        static bool WindowChordPair(List<Note> notes, List<Unit> units, int k, int b, bool[] roll, FingerOptions o)
+        {
+            if (k + 1 > b || units[k].Count != 2 || units[k + 1].Count != 2 || roll[k + 1]) return false;
+            if (ChordHead(units, k + 1, b, o) || !SixteenthChordPair(notes, units, k)) return false;
+            int n = k + 2;
+            double gp = units[k + 1].Time - units[k].Time;
+            if (n > b || units[n].Count < 2 || units[n].Time - units[k + 1].Time > gp * 1.05 + 1e-6) return true;
+            if (roll[n] || ChordHead(units, n, b, o)) return true;
+            if (WindowChordPair(notes, units, n, b, roll, o)) return true;
+            // n이 혼자 남아도 바로 뒤에 동타(동타 줄·롤 머리)가 이어지지 않으면 줄 끝이라 괜찮다
+            int n1 = n + 1;
+            return n1 > b || units[n1].Count < 2 || units[n1].Time - units[n].Time > gp * 1.05 + 1e-6;
+        }
+
+        // 16분 칸에 붙은 두 동타가 박 안 같은 손 칸(BeatWindowHand)에 드나
+        static bool SixteenthChordPair(List<Note> notes, List<Unit> units, int k)
+        {
+            if (k + 1 >= units.Count) return false;
+            double b0 = notes[units[k].Start].Beat, b1 = notes[units[k + 1].Start].Beat;
+            if (double.IsNaN(b0) || double.IsNaN(b1) || double.IsInfinity(b0) || double.IsInfinity(b1)) return false;
+            if (Math.Abs(b1 - b0 - 0.25) > 0.03) return false;
+            double x = b0 * 4;
+            if (Math.Abs(x - Math.Round(x)) > 0.15) return false;
+            return BeatWindowHand(b0, 1) == BeatWindowHand(b1, 1);
+        }
+
         // 동타+1키 롤 머리가 될 동타 (2·3동타 바로 뒤 한 손가락 간격 안에 홑음)
         static bool ChordHead(List<Unit> units, int k, int b, FingerOptions o)
         {
@@ -1160,7 +1200,7 @@ namespace TabeopMacro.Core
         // 머리 바로 뒤 동작이 이 손의 꼬리(롤)가 될지 미리 본다. 되면 꼬리 동작의 음 수(1~2), 아니면 0.
         // (Zone에서 꼬리로 치는 조건과 같게: 같은 손 다음 자리, 한 손가락 간격 안, 홀드 없음, 동타가 이어지는 곳은 동타 규칙)
         static int TailSize(List<Note> notes, List<Unit> units, int k, int b, bool aligned, long curA, int shift, int pos, int hand,
-            List<int> cyc, bool[] roll, Layout layout, FingerOptions o)
+            List<int> cyc, bool[] roll, Layout layout, FingerOptions o, bool windowPair = false)
         {
             if (k >= b) return 0;
             Unit cur = units[k], nx = units[k + 1];
@@ -1175,10 +1215,16 @@ namespace TabeopMacro.Core
                 double gp = nx.Time - cur.Time;
                 if (gp > o.FingerSec * 0.6) return 0;
                 if (k + 2 <= b && units[k + 2].Time - nx.Time < gp - 1e-6) return 0;
-                // 동타가 줄줄이 이어지는 곳(앞이나 뒤도 같은 간격 동타)은 사용자 규칙대로 동타마다 손을 번갈아 (피포피포 16분 동타).
-                // 뒤 동타가 동타+1키 롤 머리면 짝 둘만 이어지는 것으로 본다
-                if (k > 0 && units[k - 1].Count >= 2 && cur.Time - units[k - 1].Time <= gp * 1.05 + 1e-6) return 0;
-                if (k + 2 <= b && units[k + 2].Count >= 2 && !roll[k + 2] && !ChordHead(units, k + 2, b, o) && units[k + 2].Time - nx.Time <= gp * 1.05 + 1e-6) return 0;
+                // 동타가 줄줄이 이어지는 곳(앞이나 뒤도 같은 간격 동타):
+                //  16분으로 붙은 두 동타가 박 안 같은 손 칸(0.75·1.0 = 주손, 0.25·0.5 = 부손)이면 한 손 약중 → 검엄 짝
+                //  (3.0.6, 사용자 "지퍼처럼 2+2로", 지퍼 GEARS OF FATE 76~77초 2동타 32개가 모두 이 짝).
+                //  (windowPair: Zone 동타 줄 갈래가 WindowChordPair와 손을 보고 정함)
+                //  박을 모르거나 16분 칸이 아니면 예전처럼 동타마다 손을 번갈아. 뒤 동타가 동타+1키 롤 머리면 짝 둘만 이어지는 것으로 본다
+                if (!windowPair)
+                {
+                    if (k > 0 && units[k - 1].Count >= 2 && cur.Time - units[k - 1].Time <= gp * 1.05 + 1e-6) return 0;
+                    if (k + 2 <= b && units[k + 2].Count >= 2 && !roll[k + 2] && !ChordHead(units, k + 2, b, o) && units[k + 2].Time - nx.Time <= gp * 1.05 + 1e-6) return 0;
+                }
             }
             int nextPos;
             if (aligned)
