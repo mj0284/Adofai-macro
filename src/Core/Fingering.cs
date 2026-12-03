@@ -638,7 +638,7 @@ namespace TabeopMacro.Core
 
         // 동작(홑음·동타) 사이 간격이 타일 BPM으로 FourKeyBpm보다 빠른 곳만 4키기반.
         //  2키기반 설정: 1200을 넘으면 4키기반 (그 아래는 어떻게든 손속을 끌어올려 2키기반)
-        //  4키기반 설정: 800 이상이면 4키기반
+        //  4키기반 설정: 800 이상이면 4키기반, 4키 사이에 낀 구간은 450까지 4키 (3.0.4)
         // 빠른 간격 양쪽 동작을 4키기반으로 하고, 4키기반 사이에 혼자 낀 동작도 4키기반으로 메운다.
         // 질주가 이어지는 동안은 기준의 3/4(4키기반 설정이면 600)까지 느려져도 4키기반을 유지한다 (3.0.2, GEARS OF FATE 61~66초:
         // 723 BPM 셋잇단 사이사이에 4키가 끼는 질주를 2키 ↔ 4키로 자꾸 바꾸지 않게. 밖안은 키 수 전환이 어렵다)
@@ -655,6 +655,23 @@ namespace TabeopMacro.Core
                 if (!four[k] && four[k + 1] && units[k + 1].Time - units[k].Time <= keep + 1e-9) four[k] = true;
             for (int k = 1; k + 1 < c; k++)
                 if (!four[k] && four[k - 1] && four[k + 1] && units[k + 1].Time - units[k - 1].Time < split) four[k] = true;
+            // 4키기반 설정: 앞뒤가 4키인 구간은 동작 간격이 모두 FourKeyFillBpm보다 빠르면 4키 그대로 (3.0.4,
+            // GEARS OF FATE 69~73초·179~183초: 4키 사이 3~4초 동안 홑음 → 좁은 짝이 482 BPM. 4키기반으로 치던 손이 잠깐 2키로 바꾸지 않게)
+            if (o.FourKeyFillBpm > 0)
+            {
+                double fill = 60.0 / o.FourKeyFillBpm;
+                int k = 0;
+                while (k < c)
+                {
+                    if (four[k]) { k++; continue; }
+                    int s = k;
+                    while (k < c && !four[k]) k++;            // [s, k) = 2키 구간
+                    if (s == 0 || k >= c) continue;           // 앞뒤 모두 4키여야 함
+                    bool ok = true;
+                    for (int j = s; j <= k && ok; j++) ok = units[j].Time - units[j - 1].Time <= fill + 1e-9;
+                    if (ok) for (int j = s; j < k; j++) four[j] = true;
+                }
+            }
             return four;
         }
 

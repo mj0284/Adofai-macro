@@ -32,6 +32,7 @@ namespace TabeopMacro
         public const float HandBpm = 1200f;      // 양손 최대 손속 (사용자 규칙 3.0)
         public const float FingerRatio = 2.43f;  // 한 손가락 최소 간격 = 손 간격(60000/손속 ms) × 이 배수 (손속에 비례)
         public const float TwoKeyLimitBpm = 1200f, FourKeyFromBpm = 800f;
+        public const float FourKeyFillFromBpm = 450f;  // 4키기반 설정: 4키 구간 사이에 낀 구간은 이 BPM까지 4키 (3.0.4)
 
         public Settings() { Preset16(); }
 
@@ -164,6 +165,7 @@ namespace TabeopMacro
                 MainHand = 1,
                 FourKeyBpm = Base == 1 ? FourKeyFromBpm : TwoKeyLimitBpm,
                 FourKeyKeepBpm = Base == 1 ? FourKeyFromBpm * 0.75f : 0,   // 4키기반은 질주가 이어지면 600까지 4키 유지 (3.0.2)
+                FourKeyFillBpm = Base == 1 ? FourKeyFillFromBpm : 0,       // 4키기반은 4키 사이에 낀 구간을 450까지 4키로 (3.0.4)
                 FourKeyBase = false,
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,

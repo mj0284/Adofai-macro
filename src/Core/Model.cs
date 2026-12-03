@@ -97,6 +97,10 @@ namespace TabeopMacro.Core
         // 4키기반 구간이 이어지는 동안 유지하는 타일 BPM (3.0.2). 0이면 FourKeyBpm과 같음 (유지 없음).
         //  4키기반 설정 = 600 (800의 3/4): 질주 사이사이 조금 느린 곳도 4키로. 2키기반 설정은 유지 없음 ("어떻게든 2키")
         public double FourKeyKeepBpm = 0;
+        // 4키기반 구간 사이에 낀 조금 느린 구간을 4키로 잇는 타일 BPM (3.0.4). 0이면 잇지 않음.
+        //  4키기반 설정 = 450: 앞뒤가 4키인 구간은 동작 간격이 450 BPM(133ms)보다 빠르면 4키 그대로 (GEARS OF FATE 69~73초·179~183초 482 BPM).
+        //  2키기반 설정 = 0: 그런 구간은 2키 (사용자: "2키기반 설정일 때랑 4키기반일 때랑 구분해서, 비슷한 구간들도 다 이런 방식으로")
+        public double FourKeyFillBpm = 0;
         // 같은 키를 다시 누를 수 있는 최소 간격 (누름→누름). 0이면 제한 없음(재입력을 2ms 안에 나눔).
         // 채터 방지 모드(KeyboardChatterBlocker)가 있으면 그 임계값 + 1ms를 넣는다.
         public double RepressSec = 0;

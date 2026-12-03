@@ -969,6 +969,49 @@ static class Test
         return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200, TapSec = 0.050 };
     }
 
+    // 3.0.4: 4키 구간 사이에 낀 조금 느린 구간 (GEARS OF FATE 69~73초·179~183초: 홑음 → 20.7ms 좁은 짝, 동작 간격 124.5ms = 482 BPM)
+    //  사용자: "2키기반 설정일 때랑 4키기반일 때랑 구분해서 하자, 비슷한 구간들도 다 이런 방식으로"
+    //  → 4키기반 설정은 앞뒤가 4키면 450 BPM까지 4키 그대로, 2키기반 설정은 2키
+    static TileData[] FillTiles(double midGap, bool seedAfter)
+    {
+        var tl = new List<TileData> { Tap(-0.3) };
+        double t = 0;
+        for (int k = 0; k < 12; k++) { tl.Add(Tap(t)); tl.Add(Tap(t + 0.005)); t += 0.045; }       // 4키: 2동타 1333 BPM (두 기반 모두 4키)
+        t += midGap - 0.045;
+        for (int k = 0; k < 24; k++)                                                               // 홑음, 좁은 짝 번갈아
+        {
+            if (k % 2 == 0) tl.Add(Tap(t)); else { tl.Add(Tap(t)); tl.Add(Tap(t + 0.0207)); }
+            t += midGap;
+        }
+        if (seedAfter) for (int k = 0; k < 12; k++) { tl.Add(Tap(t)); tl.Add(Tap(t + 0.005)); t += 0.045; }
+        else for (int k = 0; k < 8; k++) { tl.Add(Tap(t)); t += 0.3; }
+        return tl.ToArray();
+    }
+
+    static void FillTests()
+    {
+        Console.WriteLine("\n[3.0.4: 4키 사이에 낀 구간은 4키기반 설정이면 450 BPM까지 4키, 2키기반 설정이면 2키]");
+        Func<bool, FingerOptions> opt = four => { var o = Prod(four); if (four) { o.FourKeyKeepBpm = 600; o.FourKeyFillBpm = 450; } return o; };
+        Func<Plan, int, int, string> mid = (p, from, count) => string.Join(" ", p.Notes.Where(n => n.Tile >= from && n.Tile < from + count).Select(n => "t" + n.Tier));
+        foreach (var c in new[] {
+            Tuple.Create(true, 0.1245, true, true, "4키기반 482 BPM (GEARS 69초처럼)"),
+            Tuple.Create(false, 0.1245, true, false, "2키기반 482 BPM"),
+            Tuple.Create(true, 0.140, true, false, "4키기반 429 BPM (450보다 느림)"),
+            Tuple.Create(true, 0.1245, false, false, "4키기반 482 BPM, 뒤에 4키 없음") })
+        {
+            var o = opt(c.Item1);
+            var tiles = FillTiles(c.Item2, c.Item3);
+            var p = Planner.Build(tiles, 1.0, false, L, o);
+            Validate(p, tiles.Length - 1, o, c.Item5);
+            // 가운데 구간 = 타일 25 ~ 25+36 (홑음 12 + 짝 12×2)
+            var midNotes = p.Notes.Where(n => n.Tile >= 25 && n.Tile < 61).ToList();
+            bool allFour = midNotes.All(n => n.Tier >= 4), noneFour = midNotes.All(n => n.Tier < 4);
+            Check(c.Item4 ? allFour : noneFour, c.Item5 + ": 가운데가 " + (c.Item4 ? "4키" : "2키") + "여야 함 " + mid(p, 25, 12));
+            Check(p.Notes.Where(n => n.Tile >= 1 && n.Tile <= 24).All(n => n.Tier >= 4), c.Item5 + ": 앞 2동타 구간은 4키");
+            Console.WriteLine("  " + c.Item5 + ": " + (allFour ? "4키" : noneFour ? "2키" : "섞임") + " | " + Motions(p, 12, 6));
+        }
+    }
+
     // 3.0.3: 재생을 게임이 알려 준 지금 타일의 다음 노트부터 시작한다 (체크포인트 시작·늦게 붙음에서 첫 타일을 건너뛰지 않게)
     static void PlaybackTests()
     {
@@ -1326,6 +1369,7 @@ static class Test
         ThreeZeroTests();
         TrillTests();
         PlaybackTests();
+        FillTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }
