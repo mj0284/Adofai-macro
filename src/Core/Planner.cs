@@ -8,6 +8,8 @@ namespace TabeopMacro.Core
         public static Plan Build(TileData[] tiles, double pitch, bool multitapHitOnce, Layout layout, FingerOptions o)
         {
             var plan = new Plan();
+            plan.TileTimes = new double[tiles.Length];
+            for (int i = 0; i < tiles.Length; i++) plan.TileTimes[i] = tiles[i].EntryTime / pitch;
             plan.Notes = PressBuilder.Build(tiles, pitch, multitapHitOnce);
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)

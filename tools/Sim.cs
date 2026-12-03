@@ -70,7 +70,7 @@ static class Sim { static void Main(string[] a) {
       double gap = i > 0 ? (x.Time - n[i-1].Time) * 1000 : 0;
       Console.WriteLine(x.Tile.ToString().PadLeft(5) + " " + (x.Time).ToString("F3") + " Δ" + gap.ToString("F1").PadLeft(6) + "ms beat " + x.Beat.ToString("F3") + " t" + x.Tier + " " + (L.Hand[x.Slot]==0?"왼":"오") + " " + L.Label[x.Slot].PadRight(4) + " " + ((x.Press-x.Time)*1000).ToString("F1").PadLeft(6) + " 뗌+" + ((upAt[i]-x.Press)*1000).ToString("F0").PadLeft(3) + "  " + x.Label + (x.Hand >= 0 && x.Hand != L.Hand[x.Slot] ? "  [계획 " + (x.Hand == 0 ? "왼" : "오") + "]" : "")); } }
   using (var f = new StreamWriter(a[1])) {
-    f.WriteLine(string.Join("|", L.Label) + ";" + string.Join("|", Enumerable.Range(0, L.Count).Select(i => L.Hand[i])));
-    foreach (var e in p.Events) f.WriteLine(e.Time.ToString("R", ci) + "," + e.Slot + "," + (e.Down ? 1 : 0) + "," + e.Note + "," + n[e.Note].Tier + "," + n[e.Note].Sync);
+    f.WriteLine(string.Join("|", L.Label) + ";" + string.Join("|", Enumerable.Range(0, L.Count).Select(i => L.Hand[i])) + ";" + string.Join("|", L.Vk));   // 이름;손;VK
+    foreach (var e in p.Events) f.WriteLine(e.Time.ToString("R", ci) + "," + e.Slot + "," + (e.Down ? 1 : 0) + "," + e.Note + "," + n[e.Note].Tier + "," + n[e.Note].Sync + "," + n[e.Note].Tile);   // 마지막 칸 = 타일 (tufreplay.py)
   }
 }}

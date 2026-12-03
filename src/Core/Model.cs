@@ -74,6 +74,7 @@ namespace TabeopMacro.Core
         public List<Note> Notes = new List<Note>();
         public List<Strike> Strikes = new List<Strike>();
         public KeyEvent[] Events = new KeyEvent[0];
+        public double[] TileTimes = new double[0];   // 타일마다 실제 시각(초) = EntryTime / pitch. 재생 시작 타일 확인용
         public int Holds, Chords, MaxTier, Repairs;
         public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
         public double MaxErrorMs;

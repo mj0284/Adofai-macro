@@ -99,7 +99,8 @@ namespace TabeopMacro
             if (LimiterWatch.Warning.Length > 0) GUILayout.Label("⚠ " + LimiterWatch.Warning);
             if (d != null && d.ChatterWarning.Length > 0) GUILayout.Label("⚠ " + d.ChatterWarning);
             s.BlockShortcuts = GUILayout.Toggle(s.BlockShortcuts, " 단축키 막기: 레벨 안에서 매크로가 켜져 있으면 Alt·Win 키(배치에 있으면 Shift·Ctrl도)를 윈도우가 처리하지 않게 (Alt+Tab, Alt+F4, 시작 메뉴, 고정 키 창 안 뜸)");
-            if (s.BlockShortcuts) GUILayout.Label("   게임에는 키가 그대로 들어간다 (비동기 입력). 창을 바꾸려면 F8로 매크로를 끄거나 레벨을 나가면 됨.");
+            if (s.BlockShortcuts) GUILayout.Label("   매크로가 치는 동안에는 손으로 누른 키도 게임에 안 들어간다 (Esc·켜기 단축키만 통과). 창을 바꾸려면 "
+                + s.ToggleKey + "로 매크로를 끄거나 레벨을 나가면 됨.");
 
             GUILayout.Space(8);
             GUILayout.BeginHorizontal();

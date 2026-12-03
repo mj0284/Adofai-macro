@@ -9,14 +9,23 @@ namespace TabeopMacro.Game
     //  1. 단축키 막기: 레벨 안에서 매크로가 켜져 있으면 Alt·Win·메뉴 키(그리고 키 배치에 들어간 Shift·Ctrl)를
     //     윈도우가 처리하지 못하게 한다 → Alt+Tab, Alt+F4, Alt 메뉴, 시작 메뉴, 고정 키 창이 뜨지 않는다.
     //     다음 훅(게임의 비동기 입력 SkyHook)은 먼저 불러 주므로 게임은 키를 그대로 받는다.
-    //  2. 키 지정: 설정 창의 키 버튼을 누른 뒤 누른 키를 잡는다 (Alt처럼 막힌 키도 잡힌다).
+    //  2. 손으로 누른 키 막기 (3.0.3): 매크로가 치는 동안에는 손으로 누른 키(Esc·켜기 단축키·F키·미디어 키 빼고)를
+    //     게임에도 보내지 않는다. 손이 닿아 눌린 키가 한 타일로 세어지면 매크로 누름이 한 타일씩 밀려 죽는다
+    //     (Phantigma: 한영+Space가 눌려 너무 빠름 2번, 1814 판 48초 Alt+Tab).
+    //  3. 키 지정: 설정 창의 키 버튼을 누른 뒤 누른 키를 잡는다 (Alt처럼 막힌 키도 잡힌다).
+    // 훅은 먼저 설치된 것이 체인 뒤로 간다. 게임 훅보다 앞에 있어야 2가 되므로 재생을 시작할 때마다 다시 설치한다.
+    // 윈도우는 응답이 늦은 저수준 훅(긴 GC 멈춤 등)을 말없이 빼 버리므로, 다시 설치하면 그것도 되살아난다.
     internal static class KeyHook
     {
-        public static volatile bool Block;        // 지금 단축키를 막을지 (Driver가 매 프레임 정함)
-        public static volatile bool BlockShift;   // Shift를 키로 쓰는 배치면 Shift도 막음
-        public static volatile bool BlockCtrl;    // Ctrl을 키로 쓰는 배치면 Ctrl도 막음
-        public static volatile bool Capturing;    // 키 지정 대기 중
-        public static volatile int Captured;      // 잡힌 키 VK (0 = 아직)
+        public static volatile bool Block;         // 지금 단축키를 막을지 (Driver가 매 프레임 정함)
+        public static volatile bool BlockShift;    // Shift를 키로 쓰는 배치면 Shift도 막음
+        public static volatile bool BlockCtrl;     // Ctrl을 키로 쓰는 배치면 Ctrl도 막음
+        public static volatile bool BlockPhysical; // 매크로가 치는 중: 손으로 누른 키를 게임에도 안 보냄
+        public static volatile int PassVk;         // 손으로 눌러도 늘 통과시킬 키 (켜기 단축키)
+        public static volatile bool Capturing;     // 키 지정 대기 중
+        public static volatile int Captured;       // 잡힌 키 VK (0 = 아직)
+        public static volatile int Injected;       // 훅이 본 매크로 키 수 (훅이 살아 있는지 확인용)
+        public static volatile int BlockedPhysical;// 막은 손 키 수
         public static bool Running { get { return hook != IntPtr.Zero; } }
         public static string Error = "";
 
@@ -35,6 +44,8 @@ namespace TabeopMacro.Game
         [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
+        const uint WM_QUIT = 0x0012, WM_REINSTALL = 0x8000 + 1;   // WM_APP + 1
+
         static readonly LowLevelKeyboardProc proc = Hook; // GC에 수거되지 않게 붙잡아 둔다
         static IntPtr hook = IntPtr.Zero;
         static Thread thread;
@@ -51,10 +62,16 @@ namespace TabeopMacro.Game
 
         public static void Stop()
         {
-            Block = false; Capturing = false;
+            Block = false; Capturing = false; BlockPhysical = false;
             if (thread == null) return;
-            PostThreadMessage(threadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
+            PostThreadMessage(threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             thread = null;
+        }
+
+        // 훅을 빼고 다시 단다 → 체인 맨 앞으로 가고, 윈도우가 빼 버렸으면 되살아난다
+        public static void Reinstall()
+        {
+            if (thread != null && threadId != 0) PostThreadMessage(threadId, WM_REINSTALL, IntPtr.Zero, IntPtr.Zero);
         }
 
         static void Loop()
@@ -62,10 +79,10 @@ namespace TabeopMacro.Game
             try
             {
                 threadId = GetCurrentThreadId();
-                hook = SetWindowsHookEx(13 /* WH_KEYBOARD_LL */, proc, GetModuleHandle(null), 0);
-                if (hook == IntPtr.Zero) { Error = "키보드 훅 설치 실패 (" + Marshal.GetLastWin32Error() + ")"; return; }
+                if (!Install()) return;
                 MSG msg;
-                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                    if (msg.message == WM_REINSTALL) Install();
             }
             catch (Exception e) { Error = e.Message; }
             finally
@@ -73,6 +90,21 @@ namespace TabeopMacro.Game
                 if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
                 hook = IntPtr.Zero;
             }
+        }
+
+        static bool Install()
+        {
+            IntPtr old = hook;
+            IntPtr h = SetWindowsHookEx(13 /* WH_KEYBOARD_LL */, proc, GetModuleHandle(null), 0);
+            if (h == IntPtr.Zero)
+            {
+                Error = "키보드 훅 설치 실패 (" + Marshal.GetLastWin32Error() + ")";
+                return old != IntPtr.Zero;   // 다시 달기에 실패하면 예전 훅을 그대로 쓴다
+            }
+            hook = h;
+            if (old != IntPtr.Zero) UnhookWindowsHookEx(old);
+            Error = "";
+            return true;
         }
 
         static bool GameForeground()
@@ -97,6 +129,14 @@ namespace TabeopMacro.Game
             return false;
         }
 
+        // 매크로가 치는 동안에도 손으로 누르면 통과시키는 키:
+        // Esc(일시정지), 켜기 단축키, F1~F24(녹화 프로그램 단축키), PrintScreen·Pause·NumLock·ScrollLock, 볼륨·미디어 키
+        static bool AlwaysPass(int vk)
+        {
+            return vk == 0x1B || vk == PassVk || (vk >= 0x70 && vk <= 0x87) || vk == 0x2C || vk == 0x13
+                || vk == 0x90 || vk == 0x91 || (vk >= 0xA6 && vk <= 0xB7);
+        }
+
         static IntPtr Hook(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode < 0) return CallNextHookEx(hook, nCode, wParam, lParam);
@@ -105,17 +145,26 @@ namespace TabeopMacro.Game
             int m = wParam.ToInt32();
             bool down = m == 0x0100 || m == 0x0104;           // WM_KEYDOWN, WM_SYSKEYDOWN
             bool injected = (flags & 0x10) != 0;               // 매크로가 보낸 키
-            bool fg = GameForeground();
 
-            if (Capturing && fg && !injected)
+            if (injected) Injected++;
+            else
             {
-                if (down && Captured == 0) Captured = vk;
-                return (IntPtr)1;                              // 키 지정 중에는 게임·윈도우 모두에 안 보냄
+                if (Capturing && GameForeground())
+                {
+                    if (down && Captured == 0) Captured = vk;
+                    return (IntPtr)1;                          // 키 지정 중에는 게임·윈도우 모두에 안 보냄
+                }
+                // 매크로가 치는 동안 손으로 누른 키는 게임에도 안 보낸다 (뗌은 보낸다: 미리 눌려 있던 키가 풀리게)
+                if (BlockPhysical && down && !AlwaysPass(vk) && GameForeground())
+                {
+                    BlockedPhysical++;
+                    return (IntPtr)1;
+                }
             }
 
             // 다음 훅(게임의 비동기 입력)에는 넘겨 주고, 윈도우 단축키 처리만 막는다
             IntPtr r = CallNextHookEx(hook, nCode, wParam, lParam);
-            if (Block && fg && SystemKey(vk)) return (IntPtr)1;
+            if (Block && SystemKey(vk) && GameForeground()) return (IntPtr)1;
             return r;
         }
     }

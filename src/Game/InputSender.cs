@@ -6,6 +6,20 @@ using TabeopMacro.Core;
 
 namespace TabeopMacro.Game
 {
+    // 한 번 재생한 기록 (진단용, 재생이 끝날 때 로그에 남긴다)
+    internal sealed class PlayReport
+    {
+        public int Sent;            // 보낸 누름
+        public int Late;            // 10ms 넘게 늦게 보낸 누름
+        public double MaxLateMs;
+        public int Skipped;         // 250ms 넘게 늦어 버린 누름
+        public int Stalls;          // 입력 스레드가 15ms 넘게 못 돈 횟수
+        public int StallsGc;        // 그중 그 사이에 GC가 돈 횟수
+        public double MaxStallMs;
+        public double MaxStallAt;   // 가장 길게 멈춘 곡 시각(초)
+        public int StuckReleased;   // 시작할 때 눌린 채로 남아 있어서 뗀 키
+    }
+
     // 전용 스레드가 계획된 키 이벤트를 정확한 시각에 SendInput으로 보낸다.
     // 시각 기준: 실제 시간(초) = 스톱워치 시간 + Offset. Offset은 메인 스레드가 매 프레임
     // 게임의 songposition_minusi / pitch 와 스톱워치를 비교해 고친다.
@@ -16,6 +30,9 @@ namespace TabeopMacro.Game
             public KeyEvent[] Events;
             public int[] Vk;
             public int Cursor;
+            public int MinNote;          // 이 노트보다 앞 노트의 누름은 보내지 않는다 (시작 타일 전)
+            public volatile bool Gate;   // true면 누름을 잠시 막는다 (게임이 아직 카운트다운·체크포인트 상태)
+            public readonly PlayReport Report = new PlayReport();
         }
 
         public readonly bool[] SlotDown = new bool[32];
@@ -56,19 +73,35 @@ namespace TabeopMacro.Game
             ReleaseAll();
         }
 
-        public void Play(KeyEvent[] events, int[] vk, int startIndex)
+        // startIndex부터 재생. minNote 앞 노트의 누름은 건너뛴다. gate면 OpenGate()까지 누르지 않는다.
+        public void Play(KeyEvent[] events, int[] vk, int startIndex, int minNote, bool gate)
         {
             Fired = 0;
             LastNote = -1;
-            session = new Session { Events = events, Vk = vk, Cursor = startIndex };
+            session = new Session { Events = events, Vk = vk, Cursor = startIndex, MinNote = minNote, Gate = gate };
         }
 
-        public void StopPlaying() { session = null; }
+        // 게임이 칠 수 있는 상태(PlayerControl)가 되면 막아 둔 누름을 푼다
+        public void OpenGate()
+        {
+            Session s = session;
+            if (s != null && s.Gate) s.Gate = false;
+        }
+
+        // 재생을 멈추고 그 재생의 기록을 돌려준다 (재생 중이 아니었으면 null)
+        public PlayReport StopPlaying()
+        {
+            Session s = session;
+            session = null;
+            return s == null ? null : s.Report;
+        }
 
         void Loop()
         {
             Native.timeBeginPeriod(1);
             Session current = null;
+            double lastIter = 0;
+            int lastGc = 0;
             try
             {
                 while (!stop)
@@ -77,7 +110,10 @@ namespace TabeopMacro.Game
                     if (s != current)
                     {
                         ReleaseAll();
+                        if (s != null) s.Report.StuckReleased = ReleaseStuck(s.Vk);
                         current = s;
+                        lastIter = Now;
+                        lastGc = GC.CollectionCount(0);
                     }
                     if (s == null || s.Cursor >= s.Events.Length)
                     {
@@ -85,11 +121,27 @@ namespace TabeopMacro.Game
                         continue;
                     }
 
+                    // 이 스레드가 15ms 넘게 못 돌았으면 기록한다 (GC로 프로세스 전체가 멈추면 키도 같이 늦는다)
+                    double t = Now;
+                    if (t - lastIter > 0.015)
+                    {
+                        PlayReport r = s.Report;
+                        int gc = GC.CollectionCount(0);
+                        double ms = (t - lastIter) * 1000;
+                        r.Stalls++;
+                        if (gc != lastGc) r.StallsGc++;
+                        if (ms > r.MaxStallMs) { r.MaxStallMs = ms; r.MaxStallAt = lastIter + Offset; }
+                        lastGc = gc;
+                    }
+                    lastIter = t;
+
                     KeyEvent e = s.Events[s.Cursor];
-                    double now = Now + Offset;
+                    if (e.Down && e.Note < s.MinNote) { s.Cursor++; continue; }
+                    double now = t + Offset;
                     double wait = e.Time - now;
                     if (wait > 0.004) { Thread.Sleep(1); continue; }
                     if (wait > 0.0002) { Thread.SpinWait(50); continue; }
+                    if (e.Down && s.Gate) { Thread.Sleep(1); continue; }   // 열리면 바로 보낸다
 
                     // 지금 보낼 이벤트를 모두 모아 SendInput 한 번으로 보낸다 (동시입력은 한 묶음으로 들어간다)
                     int count = 0;
@@ -98,9 +150,24 @@ namespace TabeopMacro.Game
                         KeyEvent ev = s.Events[s.Cursor];
                         double late = now - ev.Time;
                         if (late < -0.0002) break;
-                        // 너무 늦은 누르기(멈춤·되감기 직후)는 건너뛴다. 떼기는 항상 보낸다.
-                        if (!(ev.Down && late > 0.25)) Queue(s.Vk[ev.Slot], ev.Slot, ev.Down, ref count);
-                        if (ev.Down) { LastNote = ev.Note; Fired++; LateMs = (int)Math.Round(late * 1000); }
+                        if (ev.Down && ev.Note < s.MinNote) { s.Cursor++; continue; }
+                        if (ev.Down && s.Gate) break;
+                        if (ev.Down)
+                        {
+                            PlayReport r = s.Report;
+                            double ms = late * 1000;
+                            // 너무 늦은 누르기(멈춤·되감기 직후)는 건너뛴다. 떼기는 항상 보낸다.
+                            if (late > 0.25) r.Skipped++;
+                            else
+                            {
+                                Queue(s.Vk[ev.Slot], ev.Slot, true, ref count);
+                                r.Sent++;
+                                if (ms > 10) r.Late++;
+                                if (ms > r.MaxLateMs) r.MaxLateMs = ms;
+                            }
+                            LastNote = ev.Note; Fired++; LateMs = (int)Math.Round(ms);
+                        }
+                        else Queue(s.Vk[ev.Slot], ev.Slot, false, ref count);
                         s.Cursor++;
                     }
                     if (count > 0) Native.Send(batch, count);
@@ -130,6 +197,20 @@ namespace TabeopMacro.Game
             for (int vk = 1; vk < 256; vk++)
                 if (vkDown[vk]) { vkDown[vk] = false; Native.Send(new[] { Native.Make((ushort)vk, false) }, 1); }
             for (int i = 0; i < SlotDown.Length; i++) SlotDown[i] = false;
+        }
+
+        // 재생을 시작할 때 배치의 키가 윈도우에서 눌린 채로 남아 있으면 뗀다 (3.0.3).
+        // 눌린 채로 남은 키를 다시 누르면 게임이 반복 입력으로 보고 버려서 그 타일이 빠졌다 (Phantigma 2955, = 키)
+        int ReleaseStuck(int[] vks)
+        {
+            int n = 0;
+            foreach (int vk in vks)
+                if (vk > 0 && vk < 256 && !vkDown[vk] && (Native.GetAsyncKeyState(vk) & 0x8000) != 0)
+                {
+                    Native.Send(new[] { Native.Make((ushort)vk, false) }, 1);
+                    n++;
+                }
+            return n;
         }
     }
 

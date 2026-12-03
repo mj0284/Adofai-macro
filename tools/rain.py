@@ -3,10 +3,10 @@
 import sys
 from PIL import Image, ImageDraw, ImageFont
 ev = open(sys.argv[1]).read().splitlines()
-labels, hands = ev[0].split(';'); labels = labels.split('|'); hands = [int(h) for h in hands.split('|')]
+labels, hands = ev[0].split(';')[:2]; labels = labels.split('|'); hands = [int(h) for h in hands.split('|')]
 press = {}  # (note) -> [slot, down, up, tier, sync]
 for l in ev[1:]:
-    t, s, d, n, tier, sync = l.split(','); t = float(t); s = int(s); n = int(n)
+    t, s, d, n, tier, sync = l.split(',')[:6]; t = float(t); s = int(s); n = int(n)
     r = press.setdefault(n, [s, None, None, int(tier), int(sync)])
     if d == '1': r[1] = t
     else: r[2] = t

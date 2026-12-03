@@ -20,6 +20,9 @@ namespace TabeopMacro.Game
         static Func<object, double> condSongPos, condBpm;
         static Func<bool> rdcAuto;
         static Func<object> multitap;
+        static Func<object, object> ctrlCurrFloor;   // scrController.currFloor (행성이 지금 있는 타일)
+        static Func<object, int> fSeqId;             // scrFloor.seqID (타일 번호)
+        static Func<int> checkpointNum;              // GCS.checkpointNum (체크포인트 시작 타일)
 
         static Type floorType;
         static Func<object, double> fEntry, fSpeed;
@@ -73,6 +76,11 @@ namespace TabeopMacro.Game
 
                 if (tRDC != null) rdcAuto = StaticGetter<bool>(tRDC, null, "auto");
                 if (tPersistence != null) multitap = StaticGetter<object>(tPersistence, null, "multiTapTileBehavior");
+                // 재생 시작 타일 (3.0.3). 없으면 예전처럼 시각으로 시작한다
+                ctrlCurrFloor = Getter<object>(tController, null, "currFloor");
+                fSeqId = Getter<int>(floorType, null, "seqID");
+                Type tGCS = game.GetType("GCS");
+                if (tGCS != null) checkpointNum = StaticGetter<int>(tGCS, null, "checkpointNum", "_checkpointNum");
 
                 if (missing.Count > 0) { Error = "게임에서 못 찾은 멤버: " + string.Join(", ", missing.ToArray()); return; }
                 Ready = true;
@@ -106,6 +114,25 @@ namespace TabeopMacro.Game
         }
 
         public static bool Auto() { return rdcAuto != null && rdcAuto(); }
+
+        // 행성이 지금 있는 타일 번호 (-1 = 모름)
+        public static int CurrentFloor(object ctrl)
+        {
+            try
+            {
+                if (ctrlCurrFloor == null || fSeqId == null) return -1;
+                object f = ctrlCurrFloor(ctrl);
+                return f == null ? -1 : fSeqId(f);
+            }
+            catch { return -1; }
+        }
+
+        // 체크포인트에서 시작할 때의 타일 번호 (-1 = 모름)
+        public static int CheckpointNum()
+        {
+            try { return checkpointNum == null ? -1 : checkpointNum(); }
+            catch { return -1; }
+        }
 
         public static double SongPos(object cond) { return condSongPos(cond); }
 

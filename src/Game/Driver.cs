@@ -30,6 +30,7 @@ namespace TabeopMacro.Game
         bool hotkeyWasDown;
         bool lastInLevel;
         string lastError;
+        int healthFrames, lastFired, lastInjected;
 
         void Awake()
         {
@@ -40,10 +41,11 @@ namespace TabeopMacro.Game
         void OnDestroy()
         {
             Sender.Shutdown();
+            GcControl.Resume();
             if (Instance == this) Instance = null;
         }
 
-        void OnApplicationQuit() { Sender.Shutdown(); }
+        void OnApplicationQuit() { Sender.Shutdown(); GcControl.Resume(); }
 
         void Update()
         {
@@ -57,9 +59,12 @@ namespace TabeopMacro.Game
             try { inLevel = UpdateCore(s); }
             finally
             {
+                int toggle;
+                KeyHook.PassVk = KeyNames.TryParse(s.ToggleKey ?? "", out toggle) ? toggle : 0;
                 KeyHook.BlockShift = s.UsesVk(0x10, 0xA0, 0xA1);
                 KeyHook.BlockCtrl = s.UsesVk(0x11, 0xA2, 0xA3);
                 KeyHook.Block = s.BlockShortcuts && s.Armed && inLevel;
+                KeyHook.BlockPhysical = s.BlockShortcuts && session;
             }
         }
 
@@ -68,8 +73,9 @@ namespace TabeopMacro.Game
         {
             if (!GameBridge.Ready) { Stop("게임 연결 안 됨: " + GameBridge.Error); return false; }
 
-            // 메뉴에서는 6프레임에 한 번만 본다 (instance 게터가 무거울 수 있음)
-            if (!session && (frame++ % 6) != 0) return lastInLevel;
+            // 메뉴에서는 6프레임에 한 번만 본다 (instance 게터가 무거울 수 있음).
+            // 레벨 안에서는 매 프레임 본다: 체크포인트 시작처럼 바로 첫 타일이 오는 곳에서 늦게 붙지 않게 (3.0.3)
+            if (!session && !lastInLevel && (frame++ % 6) != 0) return lastInLevel;
 
             object ctrl = null, cond = null;
             try { ctrl = GameBridge.Controller(); cond = GameBridge.Conductor(); }
@@ -87,7 +93,9 @@ namespace TabeopMacro.Game
                 double real = GameBridge.SongPos(cond) / pitch;
                 UpdateClock(real);
 
-                bool playing = (state == "PlayerControl" || state == "Countdown") && !paused;
+                // Checkpoint = 체크포인트에서 시작할 때의 카운트다운 (3.0.3까지는 이 상태를 몰라서 PlayerControl이 된 뒤에야 붙었다)
+                bool waiting = state == "Countdown" || state == "Checkpoint";
+                bool playing = (state == "PlayerControl" || waiting) && !paused;
                 if (!s.Armed) { Stop("꺼짐"); lastReal = real; return true; }
                 if (!Application.isFocused) { Stop("일시 중지 (게임 창 밖)"); lastReal = real; return true; }
                 if (GameBridge.Auto()) { Stop("게임 자동 플레이(오토) 켜져 있음"); lastReal = real; return true; }
@@ -105,7 +113,13 @@ namespace TabeopMacro.Game
                 if (session && real < lastReal - 0.05) Stop("재시작");
                 lastReal = real;
 
-                if (!session) Begin(real, pitch, s, cond);
+                if (!session) Begin(real, pitch, s, cond, ctrl, state, waiting);
+                if (session)
+                {
+                    if (!waiting) Sender.OpenGate();   // 이제 게임이 칠 수 있다
+                    GcControl.Guard();
+                    CheckHook();
+                }
             }
             catch (Exception e)
             {
@@ -116,21 +130,44 @@ namespace TabeopMacro.Game
             return lastInLevel;
         }
 
-        void Begin(double real, double pitch, Settings s, object cond)
+        void Begin(double real, double pitch, Settings s, object cond, object ctrl, string state, bool waiting)
         {
             if (!EnsurePlan(pitch, s, cond)) { if (LayoutError.Length == 0) Status = "타일 없음"; return; }
 
-            // 지금 이후의 이벤트부터 (계획의 시각은 곡 시간 기준 절대 시각)
-            double from = real + 0.003;
-            KeyEvent[] ev = plan.Events;
-            int lo = 0, hi = ev.Length;
-            while (lo < hi) { int mid = (lo + hi) / 2; if (ev[mid].Time <= from) lo = mid + 1; else hi = mid; }
+            // 게임이 알려 주는 지금 타일의 다음 노트부터 친다 (3.0.3). 그 시각이 이미 지났으면 입력 스레드가 바로 누른다.
+            // 체크포인트 카운트다운이면 행성 타일이 GCS.checkpointNum과 같아야 시작한다. 타일이 지금 시각과 안 맞으면
+            // 카운트다운 중에는 아직 시작하지 않고, 재생 중이면 예전처럼 지금 시각 이후 노트부터.
+            int current = GameBridge.CurrentFloor(ctrl);
+            int checkpoint = state == "Checkpoint" ? GameBridge.CheckpointNum() : -1;
+            int floor;
+            int minNote = Playback.StartNote(plan, current, checkpoint, real, waiting, out floor);
+            if (minNote < 0) { Status = "대기 (" + state + ", 시작 타일 확인 중)"; return; }
+            int lo = Playback.FirstEvent(plan, minNote);
 
             ResetClock();
             UpdateClock(real);
-            Sender.Play(ev, slotVk, lo);
+            Sender.Play(plan.Events, slotVk, lo, minNote, waiting);
             session = true;
             Status = "재생 중 (절대 시각)";
+            healthFrames = 0; lastFired = 0; lastInjected = KeyHook.Injected;
+            KeyHook.Reinstall();   // 게임 훅보다 앞에 두고, 윈도우가 빼 버렸으면 되살린다
+            GcControl.Pause();
+            Main.Log(string.Format("재생 시작: {0} 상태, {1} (곡 {2:F3}초, 첫 노트 {3}, GC {4})",
+                state, floor >= 0 ? "타일 " + floor + " 다음부터" : "타일을 못 읽어 시각 기준 (게임 타일 " + current + ")",
+                real, minNote < plan.Notes.Count ? "타일 " + plan.Notes[minNote].Tile : "없음", GcControl.Off ? "끔" : "켜 둠"));
+        }
+
+        // 재생 중 30프레임마다: 매크로가 키를 보냈는데 훅이 하나도 못 봤으면 윈도우가 훅을 뺀 것 → 다시 단다
+        void CheckHook()
+        {
+            if (!KeyHook.Running || ++healthFrames % 30 != 0) return;
+            int fired = Sender.Fired, seen = KeyHook.Injected;
+            if (fired - lastFired >= 8 && seen == lastInjected)
+            {
+                KeyHook.Reinstall();
+                Main.Log("키보드 훅이 빠져 있어서 다시 설치함");
+            }
+            lastFired = fired; lastInjected = seen;
         }
 
         // 맵 전체의 입력 시각과 키를 계산해 둔다. 레벨·설정·피치가 그대로면 다시 계산하지 않는다.
@@ -177,8 +214,19 @@ namespace TabeopMacro.Game
 
         void Stop(string why)
         {
-            if (session) Sender.StopPlaying();
+            if (session)
+            {
+                PlayReport r = Sender.StopPlaying();
+                long heapMb = GcControl.Resume();
+                if (r != null)
+                    Main.Log(string.Format("재생 끝 ({0}): 누름 {1}개, 10ms 넘게 늦음 {2}개(최대 {3:F0}ms), 너무 늦어 버림 {4}개, "
+                        + "입력 스레드 멈춤 {5}번(최대 {6:F0}ms, 곡 {7:F2}초, 그 사이 GC {8}번), 눌린 채 남은 키 뗌 {9}개, 손 키 막음 {10}개{11}",
+                        why, r.Sent, r.Late, r.MaxLateMs, r.Skipped, r.Stalls, r.MaxStallMs, r.MaxStallAt, r.StallsGc,
+                        r.StuckReleased, KeyHook.BlockedPhysical, heapMb >= 0 ? ", GC 끈 동안 힙 +" + heapMb + "MB" : ""));
+                KeyHook.BlockedPhysical = 0;
+            }
             session = false;
+            KeyHook.BlockPhysical = false;
             Status = why;
         }
 
@@ -187,20 +235,30 @@ namespace TabeopMacro.Game
         // Offset(곡 시간 − 스톱워치)은 재생을 시작한 뒤 처음 20프레임의 중앙값으로 고정하고, 그 뒤로는
         // 최근 64프레임 중앙값이 2ms 넘게 어긋날 때만 천천히 따라간다 (오디오 시계와 스톱워치가 조금씩 벌어지는 것만).
         // 프레임마다 흔들리는 곡 시간을 그대로 따라가지 않으므로 입력이 미리 계산한 시각대로 나간다.
-        // 30ms 넘게 튀면(멈춤·되감기·큰 끊김) 다시 고정한다.
+        // 30ms 넘게 어긋난 값이 3프레임 이어지면(되감기·곡 위치가 정말 바뀜) 다시 고정한다.
+        // 한두 프레임만 튄 값은 버린다 (3.0.3: 예전에는 한 프레임만 튀어도 그 값으로 다시 고정해서 그 프레임 동안 키가 밀릴 수 있었다).
         readonly double[] clockSamples = new double[64];
         readonly double[] clockSorted = new double[64];
-        int clockCount, clockNext;
+        int clockCount, clockNext, clockJumps;
         bool clockLocked;
-        double clockLock;
+        double clockLock, clockJumpFirst;
 
-        void ResetClock() { clockCount = 0; clockNext = 0; clockLocked = false; }
+        void ResetClock() { clockCount = 0; clockNext = 0; clockLocked = false; clockJumps = 0; }
 
         void UpdateClock(double real)
         {
             double cand = real - Sender.Now;
-            if (clockCount > 0 && Math.Abs(cand - (clockLocked ? clockLock : clockSamples[(clockNext + clockSamples.Length - 1) % clockSamples.Length])) > 0.03)
-                ResetClock();
+            if (clockCount > 0)
+            {
+                double refv = clockLocked ? clockLock : clockSamples[(clockNext + clockSamples.Length - 1) % clockSamples.Length];
+                if (Math.Abs(cand - refv) > 0.03)
+                {
+                    if (clockJumps == 0 || Math.Abs(cand - clockJumpFirst) > 0.005) { clockJumps = 1; clockJumpFirst = cand; return; }
+                    if (++clockJumps < 3) return;
+                    ResetClock();
+                }
+            }
+            clockJumps = 0;
             clockSamples[clockNext] = cand;
             clockNext = (clockNext + 1) % clockSamples.Length;
             if (clockCount < clockSamples.Length) clockCount++;

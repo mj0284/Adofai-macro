@@ -1,7 +1,7 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.2).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.3).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
 GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 커밋해서 올린다.
@@ -85,13 +85,18 @@ GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 �
   - `Patterns.cs` 24·32·48·64비트 짝 타법
   - `Strikes.cs` 손 타격 스케줄(손속, 동시입력 오차 E), 키 배정
   - `Planner.cs` 전체 파이프라인 + 엄지·손날 단독 고치기(`FixLoneThumbs`) + 키 이벤트 + 와이퍼 떼기(`SyncReleases`)
+  - `Playback.cs` 재생 시작 노트 (3.0.3): 게임의 지금 타일(행성 타일) 다음 노트부터. `Plan.TileTimes`로 그 타일이 지금 시각과 맞는지 본다
 - `src/Game/` — 게임 연결 (리플렉션, Harmony 없음)
-  - `GameBridge.cs`, `Driver.cs`(매 프레임 상태·재생·오버레이, 시작 전 계획 `EnsurePlan`, 시계 고정 `UpdateClock`)
+  - `GameBridge.cs`(`CurrentFloor` = currFloor.seqID, `CheckpointNum` = GCS.checkpointNum),
+    `Driver.cs`(매 프레임 상태·재생·오버레이, 시작 전 계획 `EnsurePlan`, 시계 고정 `UpdateClock`, 재생 시작·끝 로그)
+  - `GcControl.cs` 매크로가 치는 동안 유니티 GC 끄기 (3.0.3, 리플렉션, 힙 1GB 안전장치)
   - `LimiterWatch.cs` + `Core/LimiterFile.cs` KeyboardChatterBlocker 키 제한·채터 경고 (그 모드가 없으면 조용함)
-  - `InputSender.cs` 입력 스레드 + SendInput, `KeyHook.cs` 저수준 키보드 훅
+  - `InputSender.cs` 입력 스레드 + SendInput (시작 노트 `MinNote`, 카운트다운 동안 누름 막기 `Gate`, 멈춤·늦음 기록 `PlayReport`,
+    시작할 때 눌린 채 남은 키 떼기), `KeyHook.cs` 저수준 키보드 훅 (단축키 막기, 재생 중 손 키 막기, 재생마다 다시 달기)
 - `src/Main.cs` UMM 설정 창, `src/Settings.cs` Settings.txt (Version 5: 키 배치 · `Base` · 표시 · 단축키 막기만)
 - `tests/Test.cs` 불변식 검사 (마지막 줄 `ALL OK`). 3.0·3.0.1 규칙은 `ThreeZeroTests`. 예전 4키 모양 테스트는 `FourKeyBpm = 800`(4키기반 설정)으로 본다
-- `tools/` 맵 시뮬레이션: `Parse.cs`/`parse.py`(.adofai → 타일 시각), `Sim.cs`(계획 돌려 보기), `rain.py`(키뷰어 레인 PNG)
+- `tools/` 맵 시뮬레이션: `Parse.cs`/`parse.py`(.adofai → 타일 시각), `Sim.cs`(계획 돌려 보기), `rain.py`(키뷰어 레인 PNG),
+  `tufreplay.py`(TUFReplay 기록 ↔ 계획: 빠진·늦은 누름, 손 키, 죽기 직전 타임라인)
 - `docs/` 자료 조사 · 고수 영상 분석
 - `stubs/` 게임 없이 컴파일하기 위한 UnityEngine/UMM 스텁 (리눅스 build.sh 전용)
 
@@ -112,6 +117,7 @@ set SETTINGS=Settings.txt 경로 & build\Sim.exe tiles.csv events.csv 450 700   
 ```
 Parse가 아는 이벤트: Twirl, SetSpeed(angleOffset 0만), Pause, Hold, 미드스핀(999). pathData 형식(옛 맵), MultiPlanet·FreeRoam은 아직 모름.
 Sim 출력 줄: 타일 · 시각 · 간격 · 박 · 키 수 · 손 · 키 · 오차 · 뗌(누른 뒤 ms) · 타법 이름.
+events.csv: 머리줄 `이름|…;손|…;VK|…`, 줄마다 시각·슬롯·누름·노트·키 수·정렬·타일 (3.0.3부터 VK·타일 칸).
 
 ## 사용자 환경 (2026-11-26 확인)
 
@@ -125,6 +131,14 @@ Sim 출력 줄: 타일 · 시각 · 간격 · 박 · 키 수 · 손 · 키 · �
 - **"N타일에서 죽는다"는 신고는 먼저 키 제한부터 의심한다.** 게임 로그 `[TabeopMacro] 계획 생성:` 줄
   (`%USERPROFILE%\AppData\LocalLow\7th Beat Games\A Dance of Fire and Ice\Player.log`)과 `Sim.exe`(`SETTINGS`, `LIMITER`)로 확인.
 - Ctrl·Shift가 배치에 있으면 `KeyHook`이 레벨 안에서 그 키를 윈도우에 넘기지 않는다(게임 훅에는 먼저 넘김). 게임이 실제로 받는지는 아직 사용자 확인 전.
+- **죽은 판 분석 (3.0.3)**: TUFReplay 모드가 판마다 입력(사람/매크로 구분)·판정을 `Mods\TUFReplay\Data\tufreplay.sqlite`에 남긴다.
+  `python -I tools/tufreplay.py runs` → `check <판 id> <events.csv> [ms]` (events.csv는 그 판 버전·설정으로 돌린 Sim 결과).
+  Player.log의 `[TabeopMacro] 재생 시작:`(상태·시작 타일)·`재생 끝:`(늦은 누름, 입력 스레드 멈춤·그 사이 GC, 막은 손 키, GC 끈 동안 힙)도 본다.
+  판정 코드: 0 너무 빠름, 4 XP, 5 Perfect+, 6 LatePerfect, 7 Late, 8 너무 늦음. nativeflags 0x10 주입, 0x20 Alt 눌림.
+- 3.0.2까지 죽은 원인 (Phantigma 11-30, 3.0.1): ① 체크포인트 시작(게임 상태 `Checkpoint`)에 늦게 붙어 첫 타일을 건너뛰어 한 타일씩 밀림
+  ② 게임 프로세스 멈춤(GC로 보임) 70~130ms 동안 입력 스레드도 멈춤 ③ 사용자가 직접 Alt+Tab·한영+Space를 누름.
+  게임 상태: None·Start·Countdown·Checkpoint·PlayerControl·Fail·Fail2·Won. 유니티 6000.3.25f1, 증분 GC(`gc-max-time-slice=3`), PC 메모리 32GB.
+  GC를 꺼도 멈춤이 남으면(`재생 끝:`의 멈춤이 GC 0번) 입력 스레드·훅을 게임 밖 프로세스로 옮기는 게 다음 단계.
 
 ## 작업 습관
 

@@ -32,9 +32,14 @@ Run-Csc (@("/target:exe", "/out:$out\Parse.exe", (Join-Path $root "tools\Parse.c
 
 # 테스트 (출력 인코딩 때문에 cmd로 파일에 받아서 읽는다)
 cmd /c "`"$out\Test.exe`" > `"$out\test.txt`" 2>&1"
-$lines = Get-Content -Encoding UTF8 "$out\test.txt"
+# 막 끝난 결과 파일이 가끔 덜 읽혀서 (끝 줄이 ALL OK·FAILS가 아니면) 몇 번 다시 읽는다
+for ($try = 0; $try -lt 5; $try++) {
+    $lines = @(Get-Content -Encoding UTF8 "$out\test.txt")
+    if ($lines.Count -gt 0 -and $lines[-1] -match "ALL OK|FAILS") { break }
+    Start-Sleep -Milliseconds 400
+}
 $lines | Where-Object { $_ -match "FAIL|실패|ALL OK" } | Select-Object -First 30
-if (-not ($lines | Select-Object -Last 1 | Select-String "ALL OK")) { throw "테스트 실패 (build\test.txt)" }
+if (-not ($lines.Count -gt 0 -and $lines[-1] -match "ALL OK")) { throw ("테스트 실패 (build\test.txt, " + $lines.Count + "줄)") }
 
 if ($Install) {
     $dll = Join-Path $root "TabeopMacro.dll"

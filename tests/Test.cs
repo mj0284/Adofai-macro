@@ -969,6 +969,61 @@ static class Test
         return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200, TapSec = 0.050 };
     }
 
+    // 3.0.3: 재생을 게임이 알려 준 지금 타일의 다음 노트부터 시작한다 (체크포인트 시작·늦게 붙음에서 첫 타일을 건너뛰지 않게)
+    static void PlaybackTests()
+    {
+        Console.WriteLine("\n[3.0.3: 재생 시작 타일]");
+        var o = Prod(true);
+        // Phantigma 2955 근처처럼 24ms마다 3동타(3ms 간격)
+        var tl = new List<TileData> { Tap(-0.5) };
+        double t = 0;
+        for (int k = 0; k < 40; k++) { tl.Add(Tap(t)); tl.Add(Tap(t + 0.003)); tl.Add(Tap(t + 0.006)); t += 0.024; }
+        var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+        Validate(p, 120, o, "playback");
+        Check(p.TileTimes.Length == tl.Count && Math.Abs(p.TileTimes[5] - tl[5].EntryTime) < 1e-12, "타일 시각");
+        var pitched = Planner.Build(tl.ToArray(), 1.25, false, L, o);
+        Check(Math.Abs(pitched.TileTimes[5] - tl[5].EntryTime / 1.25) < 1e-12, "타일 시각은 피치로 나눈 실제 시각");
+
+        // 1. 체크포인트 카운트다운: 행성이 타일 30에서 기다림 (지금은 그 0.5초 전) → 타일 31 노트부터, 앞 노트는 안 누름
+        int cp = 30, floor;
+        double now = p.TileTimes[cp] - 0.5;
+        int first = Playback.StartNote(p, cp, cp, now, true, out floor);
+        Check(floor == cp && first >= 0 && p.Notes[first].Tile == cp + 1, "체크포인트: 다음 타일부터 (타일 " + floor + ")");
+        Check(Playback.StartNote(p, cp, -1, now, true, out floor) == first, "체크포인트 번호를 몰라도 행성 타일로");
+        int lo = Playback.FirstEvent(p, first);
+        Check(lo < p.Events.Length && p.Events[lo].Down && p.Events[lo].Note >= first, "첫 이벤트는 시작 노트들의 누름");
+        var pressed = new HashSet<int>(p.Events.Skip(lo).Where(e => e.Down && e.Note >= first).Select(e => e.Note));
+        Check(pressed.Count == p.Notes.Count - first, "시작 뒤 노트는 모두 누름 " + pressed.Count + "/" + (p.Notes.Count - first));
+
+        // 2. 매크로가 늦게 붙음: 타일 31 시각이 10ms 지났지만 게임은 아직 타일 30 → 31부터 (바로 누름).
+        //    예전 방식(지금 시각 뒤 이벤트부터)은 31을 건너뛰어 게임과 한 타일 어긋났다
+        now = p.TileTimes[cp + 1] + 0.010;
+        first = Playback.StartNote(p, cp, -1, now, false, out floor);
+        Check(floor == cp && p.Notes[first].Tile == cp + 1, "늦게 붙어도 게임 타일 다음부터: 타일 " + p.Notes[first].Tile);
+        Check(Playback.StartNote(p, cp, 99, now, false, out floor) == first, "재생 중에는 체크포인트 번호를 안 봄");
+        Check(p.Notes[Playback.FirstNoteAfterTime(p, now + 0.003)].Tile > cp + 1, "예전 방식은 그 타일을 건너뜀 (확인)");
+
+        // 3. 지금 시각과 안 맞는 (오래된) 타일 값은 쓰지 않는다
+        now = p.TileTimes[60];
+        first = Playback.StartNote(p, 10, -1, now, false, out floor);
+        Check(floor == -1 && p.Notes[first].Press > now, "재생 중 안 맞는 타일 → 시각 기준");
+        first = Playback.StartNote(p, 10, -1, now, true, out floor);
+        Check(first == -1 && floor == -1, "카운트다운 중 맞는 타일이 없으면 아직 시작 안 함");
+
+        // 4. 체크포인트 카운트다운인데 행성 타일이 체크포인트 번호와 다르면 (게임이 아직 행성을 옮기는 중) 기다린다.
+        //    행성 타일을 못 읽을 때만 체크포인트 번호로 시작한다
+        now = p.TileTimes[cp] - 0.3;
+        Check(Playback.StartNote(p, 50, cp, now, true, out floor) == -1, "행성 타일 ≠ 체크포인트 번호 → 기다림");
+        first = Playback.StartNote(p, -1, cp, now, true, out floor);
+        Check(floor == cp && p.Notes[first].Tile == cp + 1, "행성 타일을 못 읽으면 체크포인트 번호");
+
+        // 5. 처음부터 (카운트다운, 타일 0) → 첫 노트
+        first = Playback.StartNote(p, 0, -1, p.TileTimes[0] - 1.0, true, out floor);
+        Check(floor == 0 && first == 0, "처음부터: 첫 노트");
+        Console.WriteLine("  체크포인트 타일 " + cp + " → 타일 " + p.Notes[Playback.StartNote(p, cp, cp, p.TileTimes[cp] - 0.5, true, out floor)].Tile
+            + "부터, 늦게 붙어도 같은 타일부터");
+    }
+
     static void ThreeZeroTests()
     {
         Console.WriteLine("\n[3.0: 2키기반 1200 / 4키기반 800 기준, 우선순위, 엄지 단독 금지, 와이퍼, 16키 쓸기]");
@@ -1270,6 +1325,7 @@ static class Test
         PipoTests();
         ThreeZeroTests();
         TrillTests();
+        PlaybackTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }
