@@ -170,7 +170,7 @@ namespace TabeopMacro
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,
                 ChordSpanSec = 0.035,
-                TapSec = 0.050,   // 키 누름 시간 (3.0.1: 60 → 50ms, 사용자 "소폭 줄여줘")
+                TapSec = 0.090,   // 키 누름 시간 (3.0.5: 지퍼 GEARS OF FATE 키뷰어 기준 90ms × 손가락 배수, 사용자 "레인이 너무 짧다")
                 OffsetSec = 0,
                 LeftBpm = HandBpm,
                 RightBpm = HandBpm,

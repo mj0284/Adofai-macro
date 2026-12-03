@@ -65,11 +65,11 @@ namespace TabeopMacro.Core
             public bool Hold;
             public bool Single;    // 재입력 없이 한 번만 누르는 탭 (손 묶음 정렬 대상)
             public int Note, Slot;
-            public double HoldLen;  // 혼자 뗄 때 누르고 있는 시간 (BPM·4키기반·2동타 안쪽에 따라, 3.0.2)
+            public double HoldLen;  // 혼자 뗄 때 누르고 있는 시간 (손가락·빠르기·4키기반·2동타 안쪽에 따라)
             public double NextDown = double.PositiveInfinity; // 같은 키를 다음에 누르는 시각
         }
 
-        // 음마다 누르고 있는 시간 (사용자 규칙 3.0.2): BPM이 빨라질수록 짧게(FingerOptions.HoldFor), 4키기반 음은 길게,
+        // 음마다 누르고 있는 시간 (3.0.5 지퍼 기준, FingerOptions.HoldFor): 400 BPM보다 빠른 2키·4키기반 음은 조금 길게,
         // 한 손 2동타는 안쪽(검지 쪽) 레인을 길게, 바깥 레인을 짧게
         static double[] HoldLengths(List<Note> notes, Layout layout, FingerOptions o)
         {
@@ -230,11 +230,14 @@ namespace TabeopMacro.Core
                 {
                     Use u = list[k];
                     double next = k + 1 < list.Count ? list[k + 1].Down : double.PositiveInfinity;
-                    if (u.Up > next - 0.0003)
+                    // 같은 키를 다시 누르기 전에 뗀다. 사람 손가락은 떼고 다시 누르니 간격의 1/4(최대 10ms)만큼 미리 뗀다 (3.0.5, 레인이 길어져서)
+                    // (손 묶음으로 맞춰 뗀 키는 Close가 이미 다음 누름 앞을 40% 비워 뒀다)
+                    double lift = u.Hold || !u.Single || notes[u.Note].Sync >= 0 ? 0.0003 : Math.Max(0.0003, Math.Min(0.010, (next - u.Down) * 0.25));
+                    if (u.Up > next - lift)
                     {
                         if (u.Hold) plan.Repairs++;
                         double gap = next - u.Down;
-                        u.Up = gap < 0.0008 ? u.Down + gap / 2 : next - 0.0003;
+                        u.Up = gap < 0.0008 ? u.Down + gap / 2 : next - lift;
                     }
                     if (u.Up <= u.Down) u.Up = u.Down + Math.Min(0.0001, (next - u.Down) / 2);
 
@@ -284,7 +287,14 @@ namespace TabeopMacro.Core
             });
 
             var holdEnds = new List<double>();
-            foreach (Use u in useOf) if (u != null && u.Hold) holdEnds.Add(u.Up);
+            // BuildEvents가 실제로 떼는 시각: 같은 키를 다시 누르면 그 0.3ms 앞, 동시입력으로 당겨 눌러 뗌보다 늦게 누른 홀드는 누른 직후
+            foreach (Use u in useOf)
+                if (u != null && u.Hold)
+                {
+                    double e = Math.Min(u.Up, u.NextDown - 0.0003);
+                    if (e <= u.Down) e = u.Down + Math.Min(0.0001, (u.NextDown - u.Down) / 2);
+                    holdEnds.Add(e);
+                }
             holdEnds.Sort();
 
             var open = new[] { new List<int>(), new List<int>() };
