@@ -37,6 +37,7 @@ namespace TabeopMacro.Core
         public bool RollTail;        // 롤의 마지막 1키 (동타를 친 손이 그대로 친다)
         public bool Burst;           // 질주식 묶음의 음: 일직선 질주(2.9) 또는 트릴(2.9.2). 묶음 크기·빠르기로 키 수, 손마다 밖→안, 레인 정렬
         public bool Trill;           // 각도 트릴의 음 (사용자 규칙 2.9.2: 꺾인 각도로 공이 도는 빠른 연타, 3음 = 3·6·12키 / 4음 = 4·8·16키)
+        public bool Barrage;         // 폭타 덩어리의 음 (3.0.7, 지퍼 Hello (BPM) 2024: 손을 덩어리째 번갈아, 덩어리 음 수만큼 키, 레인 짧게)
         public bool Wiper;           // 와이퍼로 뗄 음 (사용자 규칙 3.0.1: 4연타가 8키·16키로 늘어난 질주와 4음 트릴 8키·16키만. 나머지 손 묶음은 같은 시각에 뗀다)
         public double Angle = double.NaN; // 앞 타일에서 이 타일까지 공이 도는 각도(도). 180 = 일직선, 90·45·30 … = 꺾임. 모르면 NaN
         public string Label = "";    // 오버레이에 보여 줄 타법 이름
@@ -78,7 +79,7 @@ namespace TabeopMacro.Core
         public int Holds, Chords, MaxTier, Repairs;
         public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
         public double MaxErrorMs;
-        public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills;
+        public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills, Barrages;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
         public string Summary = "";
         public int WiperGroups;      // 그중 와이퍼로 뗀 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키)
@@ -126,6 +127,15 @@ namespace TabeopMacro.Core
         // 타법상 동타로 보는 좁은 짝 (사용자 규칙 2.9.2): ChordGapSec보다 벌어져도 이 간격 이하이고 앞뒤 간격의 1/4 이하면
         // 한 동타(한 손 검지+중지)로 친다. 누르는 시각은 각자 타일 시각 그대로 (피포피포 230 BPM의 1/12박 = 21.7ms 짝)
         public double NarrowChordSec = 0.025;
+        // 폭타 (3.0.7, 지퍼 Hello (BPM) 2024): 음 간격이 BarrageGapSec 이하로 BarrageMinNotes개 넘게 이어지고 평균 간격이 BarrageAvgSec 이하인 4키기반 구간.
+        //  박 칸(BarrageBlockSec에 가장 가까운 1/2^n박, 2024는 1/8박 = 59ms)마다 음 수로 손마다 키 수를 정하고 덩어리째 손을 번갈아 친다.
+        //  가까운 폭타끼리(BarrageClusterSec 안)는 같은 키 수. 누름 시간은 BarrageHoldSec (지퍼 폭타 레인 중앙값 50ms)
+        public double BarrageGapSec = 0.031, BarrageAvgSec = 0.025, BarrageBlockSec = 0.060, BarrageClusterSec = 2.0, BarrageHoldSec = 0.050;
+        public int BarrageMinNotes = 12;
+        // 폭타 덩어리 계획 (3.0.7, 사용자 "지퍼처럼 바꿔"): 폭타 구간에서는 질주·트릴·비트 짝 규칙보다 먼저.
+        //  같은 키는 BarrageReuseSec(지퍼: 모든 손가락 117~133ms) 넘게 쉬었을 때만 다시 쓰고, 덜 쉬었으면 오래 쉰 키로 돌린다
+        public bool Barrages = true;
+        public double BarrageReuseSec = 0.115;
         public double TapSec = 0.060;     // 키를 누르고 있는 시간
         public double OffsetSec = 0;      // + 면 늦게
         public double LeftBpm = 1120;     // 왼손 손속: 한 손이 누를 수 있는 최대 빠르기 (동작/분)

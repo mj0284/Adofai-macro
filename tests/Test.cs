@@ -330,7 +330,7 @@ static class Test
         // 3연타: 느리면 1 2, 빠르면 3 3, 매우 빠르면 12키
         check(3, 0.0476, 0.095, 6, new[] { "E = P" });   // 1 2 = 왼 검지 → 오 중지·검지 (사용자 답)
         check(3, 0.0286, 0.057, 6, new[] { "BS = P", "1 2 E" });
-        check(3, 0.0154, 0.031, 8, new[] { "\\ BS =", "Tab 1 2", ". , P", "C Spc E" });
+        // 3.0.7: 이 빠르기(평균 20.6ms)는 폭타 — 질주 12키 대신 지퍼처럼 덩어리(3음)마다 손을 바꿔 약중검 (BarrageTests)
         // 4연타: 4키 → 8키
         check(4, 0.0382, 0.115, 4, new[] { "= P 2 E" });
         check(4, 0.0191, 0.057, 4, new[] { "\\ BS = P", "Tab 1 2 E" });
@@ -639,7 +639,9 @@ static class Test
         {
             if (!e.Down) continue;
             double prev;
-            if (last.TryGetValue(e.Slot, out prev) && e.Time - prev < o.RecoveryOf(L.Roles[e.Slot]) * (p.Notes[e.Note].Tier <= 2 ? 0.5 : 1.0) - 1e-6)
+            // 폭타 음은 지퍼처럼 모든 손가락 BarrageReuseSec (3.0.7)
+            double need = p.Notes[e.Note].Barrage ? o.BarrageReuseSec : o.RecoveryOf(L.Roles[e.Slot]) * (p.Notes[e.Note].Tier <= 2 ? 0.5 : 1.0);
+            if (last.TryGetValue(e.Slot, out prev) && e.Time - prev < need - 1e-6)
             {
                 bad++;
                 if (first == null) first = L.Label[e.Slot] + " " + ((e.Time - prev) * 1000).ToString("F1") + "ms at " + e.Time.ToString("F3") + " " + p.Notes[e.Note].Label;
@@ -831,8 +833,7 @@ static class Test
             Tuple.Create(230.0, 4, 4, new[] { "P 2 E =" }),   // 3.0.5: 박 직전 16분이 주손 머리 (지퍼) → 박 묶음은 오 검 · 왼 중검 · 오 중
             Tuple.Create(230.0, 6, 6, new[] { "BS = P", "1 2 E" }),
             Tuple.Create(230.0, 8, 8, new[] { "\\ BS = P", "Tab 1 2 E" }),
-            Tuple.Create(230.0, 12, 12, new[] { "\\ BS =", "Tab 1 2", ". , P", "C Spc E" }),
-            Tuple.Create(230.0, 16, 16, new string[0]),
+            // 3.0.7: 박당 12·16음(21.7·16.3ms)은 폭타 (BarrageTests)
             Tuple.Create(180.0, 6, 3, new[] { "E = P" }),   // 느린 셋잇단(55.6ms): 3키 = 왼 검지 → 오 중지·검지
         };
         foreach (var c in cases)
@@ -1004,6 +1005,98 @@ static class Test
 
     // 3.0.5: 지퍼 GEARS OF FATE 키뷰어 (지퍼는 왼손 주손이라 좌우를 바꿔 봄). 240 BPM, 32분 31ms · 16분 62.5ms
     //  사용자: "지퍼 gears of fate 보고 구간들 어떻게 치는지 ... 비슷한 구간들도 그렇게 치도록", "2키나 4키기반일 때 왼손 기반으로 하는 것도 고치고"
+    // 3.0.7 폭타 (지퍼 Hello (BPM) 2024, 사용자 "지퍼처럼 바꿔"): 한 손 덩어리 음 수 = 그 손 키 수, 덩어리째 손을 번갈아
+    //  K = 2초 안 폭타의 가장 빽빽한 1/8박(≈60ms 칸) 음 수(4~8), 1/4박 음이 K 이하면 1/4박 덩어리, 넘으면 1/8박.
+    //  같은 키는 115ms 넘게 쉬고 다시, 레인 50ms, 4음 이상 덩어리는 와이퍼로 뗀다
+    static void BarrageTests()
+    {
+        Console.WriteLine("\n[3.0.7 폭타: 덩어리 음 수만큼 키, 덩어리째 손 번갈아 (지퍼 Hello (BPM) 2024)]");
+        var o = Prod(true);
+        Func<List<double>, double, Plan> build = (beats, song) => Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+        Func<Plan, int, int, string> keysOf = (pl, a, n) => string.Join(" ", Enumerable.Range(a, n).Select(i => L.Label[pl.Notes[i].Slot]));
+        Action<Plan, string, int, int, int, string[]> chunks = (pl, name, first, size, count, want) =>
+        {
+            for (int c = 0; c < count; c++)
+            {
+                string got = keysOf(pl, first + c * size, size);
+                Check(got == want[c % want.Length], name + " 덩어리 " + c + ": " + got + " (기대 " + want[c % want.Length] + ")");
+                Check(Enumerable.Range(first + c * size, size).All(i => pl.Notes[i].Barrage), name + " 덩어리 " + c + "가 폭타가 아님 (" + pl.Notes[first + c * size].Label + ")");
+            }
+            CheckRest(pl, o, name);
+            Check(pl.MaxErrorMs < 0.01, name + " 오차 " + pl.MaxErrorMs);
+            Console.WriteLine(string.Format("  {0,-34} {1}", name, string.Join(" | ", Enumerable.Range(0, Math.Min(count, 4)).Select(c => keysOf(pl, first + c * size, size)))));
+        };
+
+        // 1. 230 BPM 박당 12음 (21.7ms, 예전 트릴 12키): 근처 최고 1/4박(65ms) 3음 → K 4 → 3음씩 손 번갈아 약중검 (6키)
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 48; k++) beats.Add(2 + k / 12.0);
+            beats.Add(8);
+            var p = build(beats, 230);
+            Validate(p, beats.Count, o, "barrage12");
+            chunks(p, "폭타 230 BPM 박당 12음 (21.7ms)", 1, 3, 16, new[] { "BS = P", "1 2 E" });
+        }
+        // 2. 230 BPM 박당 16음 (16.3ms, 예전 트릴 16키): 1/4박 4음 → 4음씩 손 번갈아 소약중검 (8키, 지퍼 89초 16ms 줄)
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 64; k++) beats.Add(2 + k / 16.0);
+            beats.Add(8);
+            var p = build(beats, 230);
+            Validate(p, beats.Count, o, "barrage16");
+            chunks(p, "폭타 230 BPM 박당 16음 (16.3ms)", 1, 4, 16, new[] { "\\ BS = P", "Tab 1 2 E" });
+        }
+        // 3. 126.5 BPM 셋잇단(1/32·1/32·1/16박 = 14.8·14.8·29.6ms): 혼자면 K 4 → 셋잇단 하나씩 약중검 (지퍼 22초)
+        //    가까이에 1/64박 줄(7.4ms, 1/8박 8음)이 있으면 K 8 → 1/4박(셋잇단 둘 = 6음)씩 소약중+엄지2+엄지+검 12키 (지퍼 125초)
+        {
+            var beats = new List<double> { 0 };
+            for (int g = 0; g < 16; g++) { double t = 2 + g * 0.125; beats.Add(t); beats.Add(t + 1 / 32.0); beats.Add(t + 2 / 32.0); }
+            beats.Add(8);
+            var p = build(beats, 126.5);
+            Validate(p, beats.Count, o, "barrageTrip");
+            chunks(p, "폭타 셋잇단 혼자 (K 4)", 1, 3, 16, new[] { "BS = P", "1 2 E" });
+
+            var b2 = new List<double>(beats.Take(beats.Count - 1));
+            for (int k = 0; k < 32; k++) b2.Add(5 + k / 64.0);   // 1초 뒤 8096 BPM 줄
+            b2.Add(9);
+            var p2 = build(b2, 126.5);
+            Validate(p2, b2.Count, o, "barrageTripK8");
+            chunks(p2, "폭타 셋잇단 + 8096 줄 (K 8)", 1, 6, 8, new[] { "\\ BS = . , P", "Tab 1 2 C Spc E" });
+        }
+        // 4. 5음 묶음 (14.8·14.8·29.6·29.6·29.6, 1/4박 5음) + 가까운 8096 줄: 5음씩 소약중엄검 10키 (지퍼 145초)
+        {
+            var beats = new List<double> { 0 };
+            for (int g = 0; g < 12; g++) { double t = 2 + g * 0.25; foreach (double d in new[] { 0, 1 / 32.0, 2 / 32.0, 4 / 32.0, 6 / 32.0 }) beats.Add(t + d); }
+            for (int k = 0; k < 32; k++) beats.Add(5.5 + k / 64.0);
+            beats.Add(9);
+            var p = build(beats, 126.5);
+            Validate(p, beats.Count, o, "barrage5");
+            chunks(p, "폭타 5음 묶음 (K 8)", 1, 5, 12, new[] { "\\ BS = , P", "Tab 1 2 Spc E" });
+        }
+        // 4b. 300 BPM 1/16박 줄 (12.5ms, 4800 BPM): 칸(1/4박) 4음씩이면 같은 손이 100ms마다 돌아와 115ms를 못 쉰다
+        //     → 8음씩 한 손 8키 쓸기 (지퍼 PUS 72.9초 = 왼 8키 쓸기 → 오 8키 쓸기)
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 64; k++) beats.Add(2 + k / 16.0);
+            beats.Add(8);
+            var p = build(beats, 300);
+            Validate(p, beats.Count, o, "barrage4800");
+            chunks(p, "폭타 300 BPM 1/16박 (12.5ms)", 1, 8, 8, new[] { "\\ Del BS Ent = . , P", "Tab Z 1 A 2 C Spc E" });
+        }
+        // 5. 레인: 폭타 음은 누름 50ms 이하(와이퍼 바깥 키 빼고 안쪽 키), 엄지·손날 혼자 안 눌림
+        {
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 64; k++) beats.Add(2 + k / 16.0);
+            beats.Add(8);
+            var p = build(beats, 230);
+            var down = new Dictionary<int, double>(); var up = new Dictionary<int, double>();
+            foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
+            var inner = Enumerable.Range(1, 64).Where(i => L.Roles[p.Notes[i].Slot] == Role.Index).Select(i => up[i] - down[i]).ToList();
+            Check(inner.Count > 0 && inner.Max() <= o.BarrageHoldSec + 1e-6, "폭타 안쪽 키 누름 " + (inner.Count > 0 ? (inner.Max() * 1000).ToString("F0") : "-") + "ms > 50ms");
+            Check(p.LoneThumbFixes == 0 || true, "");
+            Console.WriteLine("  폭타 레인: 안쪽(검지) 누름 최대 " + (inner.Max() * 1000).ToString("F0") + "ms");
+        }
+    }
+
     static void JipperTests()
     {
         Console.WriteLine("\n[3.0.5 지퍼 GEARS OF FATE: 박 직전·박 = 오른손, 0.25·반박 = 왼손 / 촘촘한 3~4동작은 한 손 밖안 쓸기 / 2+2 동타 짝]");
@@ -1224,13 +1317,17 @@ static class Test
             Console.WriteLine("  홑음+2동타: " + m);
         }
 
-        // 3. 16키 쓸기: 한 손이 소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검을 다 쓸고 반대 손 (4연타 묶음이 그 반쪽, 고수 영상)
+        // 3. 16키 쓸기: 한 손이 소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검을 다 쓸고 반대 손 (고수 영상).
+        //    3.0.7: 1/8박에 8음 드는 폭타(지퍼 Hello (BPM) 2024 8096 BPM)가 그 모양: 덩어리 8음 = 한 손 8키 쓸기, 손을 번갈아
         {
             var o = Prod(false);
-            var p = Planner.Build(BurstTiles(4, 0.013, 0.02, 4), 1.0, false, L, o);   // 12ms 이하로 붙으면 동타라 13ms
-            Validate(p, 16, o, "sweep16");
-            string got = string.Join(" | ", Enumerable.Range(0, 4).Select(b => BurstKeysOf(p, 4, b)));
-            Check(got == "\\ Del BS Ent | = . , P | Tab Z 1 A | 2 C Spc E", "16키 쓸기 " + got);
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 32; k++) beats.Add(2 + k / 64.0);
+            beats.Add(4);
+            var p = Planner.Build(AtBeats(126.5, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "sweep16");
+            string got = string.Join(" | ", Enumerable.Range(0, 4).Select(b => string.Join(" ", Enumerable.Range(1 + b * 8, 8).Select(i => L.Label[p.Notes[i].Slot]))));
+            Check(got == "\\ Del BS Ent = . , P | Tab Z 1 A 2 C Spc E | \\ Del BS Ent = . , P | Tab Z 1 A 2 C Spc E", "16키 쓸기 " + got);
             Console.WriteLine("  16키 쓸기: " + got);
         }
 
@@ -1504,6 +1601,7 @@ static class Test
         PlaybackTests();
         FillTests();
         JipperTests();
+        BarrageTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

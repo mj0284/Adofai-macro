@@ -33,6 +33,8 @@ namespace TabeopMacro.Core
         const int BurstRollBase = 4000000;    // 질주 묶음 안 같은 손 롤의 RollId
         const int TrillBase = 5000000;        // 각도 트릴 번호 (Note.Section)
         const int TrillRollBase = 6000000;    // 트릴 안 같은 손 롤의 RollId
+        const int BarrageBase = 7000000;      // 폭타 번호 (Note.Section, 3.0.7)
+        const int BarrageRollBase = 8000000;  // 폭타 덩어리(한 손 동작)의 RollId
 
         sealed class Unit { public int Start, Count; public double Time; }
 
@@ -74,6 +76,28 @@ namespace TabeopMacro.Core
                 trillAt[trills[i].A] = i;
                 for (int u = trills[i].A; u <= trills[i].B; u++) inBurst[u] = true;
             }
+            // 폭타 (3.0.7, 지퍼 Hello (BPM) 2024, 사용자 "지퍼처럼 바꿔"): 덩어리째 손을 번갈아, 덩어리 음 수만큼 키.
+            //  폭타 구간에서는 일직선 질주·각도 트릴·비트 짝 규칙보다 먼저 (그 음들은 Burst로 표시돼 비트 짝이 건너뛴다)
+            List<Barrage> barrages = o.Barrages ? FindBarrages(units, notes, o, four, new bool[units.Count]) : new List<Barrage>();
+            var barrageAt = new int[units.Count];
+            for (int u = 0; u < units.Count; u++) barrageAt[u] = -1;
+            if (barrages.Count > 0)
+            {
+                var inBarrage = new bool[units.Count];
+                for (int i = 0; i < barrages.Count; i++) { barrageAt[barrages[i].A] = i; for (int u = barrages[i].A; u <= barrages[i].B; u++) inBarrage[u] = true; }
+                // 폭타와 겹치는 질주·트릴은 폭타로 친다
+                for (int i = 0; i < bursts.Count; i++)
+                {
+                    bool hit = false; for (int u = bursts[i].A; u <= bursts[i].B; u++) hit |= inBarrage[u];
+                    if (hit && burstAt[bursts[i].A] == i) burstAt[bursts[i].A] = -1;
+                }
+                for (int i = 0; i < trills.Count; i++)
+                {
+                    bool hit = false; for (int u = trills[i].A; u <= trills[i].B; u++) hit |= inBarrage[u];
+                    if (hit && trillAt[trills[i].A] == i) trillAt[trills[i].A] = -1;
+                }
+                for (int u = 0; u < units.Count; u++) if (inBarrage[u]) inBurst[u] = true;
+            }
 
             int lastHand = -1;                 // 직전 동작의 손 (2키기반은 동작마다 손을 번갈아)
             int lastChordHand = -1;            // 동타끼리는 구간이 끊겨도 0.4초 안이면 손을 번갈아 (오 4 → 왼 4)
@@ -110,6 +134,16 @@ namespace TabeopMacro.Core
                 int sec = four[u] ? zone[u] : section;
                 // 반대 손이 손속 안쪽에서 막 움직였으면 손가락 회복 때문에 반대 손으로 넘기지 않는다
                 bool otherFree = unit.Time - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9;
+
+                // a0) 폭타 (3.0.7): 덩어리째 손을 번갈아, 덩어리 음 수만큼 키
+                if (barrageAt[u] >= 0)
+                {
+                    Barrage br = barrages[barrageAt[u]];
+                    AssignBarrage(notes, br, layout, o, st, plan, main, handAt);
+                    lastHand = notes[br.Last].Hand;
+                    u = br.B + 1;
+                    continue;
+                }
 
                 // a) 일직선 질주 묶음: 묶음 크기와 빠르기로 키 수 (사용자 규칙)
                 if (burstAt[u] >= 0)
@@ -504,6 +538,194 @@ namespace TabeopMacro.Core
                 prevHand = hand;
             }
             plan.MaxTier = Math.Max(plan.MaxTier, 4);
+        }
+
+        // ---- 폭타 (3.0.7, 지퍼 Hello (BPM) 2024 키뷰어. 지퍼는 왼손 주손이라 좌우를 바꿔 오른손 주손으로 옮김) ----
+        //  폭타 = 음 간격이 BarrageGapSec(31ms) 이하로 BarrageMinNotes(12)개 넘게 이어지고 평균 간격이 BarrageAvgSec(25ms) 이하인 4키기반 구간.
+        //  지퍼는 손을 덩어리째 번갈아 치고, 덩어리 음 수만큼 그 손의 키를 쓴다 (우선순위 앞에서 n개를 밖→안으로):
+        //   4음 소약중검(8키) · 5음 +엄지(10키) · 6음 +엄지2(12키) · 7음 +손날1(14키) · 8음 +손날2(16키, 8키 쓸기).
+        //  덩어리는 박 칸: D = BarrageBlockSec(60ms)에 가장 가까운 1/2^n박 (2024는 1/8박 = 59ms).
+        //  손마다 키 수 K = 가까운 폭타들(BarrageClusterSec 안) 중 가장 빽빽한 칸 D의 음 수 (4~8).
+        //  두 칸(2D)의 음이 K 이하면 두 칸을 한 덩어리, 넘으면 한 칸씩 (그래도 넘으면 반 칸씩).
+        //  지퍼: 22초 4048 BPM 셋잇단(근처 최고 4음/칸) → 3음씩 8키, 125초 같은 셋잇단(근처 8096 BPM 8음/칸) → 6음씩 12키,
+        //  127초 4048 BPM 줄 → 8음씩 16키, 129초 8096 셋잇단 → 6음씩 12키, 145초 5음 묶음 → 10키, 89초 16ms 줄 → 4음씩.
+        //  사용자 "지퍼처럼 바꿔" (2026-12-06): 폭타 구간에서는 일직선 질주·각도 트릴·비트 짝 규칙보다 먼저.
+        //  첫 덩어리는 주손 (지퍼는 폭타를 늘 주손부터). 같은 키는 BarrageReuseSec(115ms, 지퍼는 모든 손가락 117~133ms) 넘게 쉬고 다시,
+        //  칸 덩어리로는 같은 손이 그 안에 돌아오면 8음(16키 쓸기)으로 키운다 (지퍼 PUS 72.9초). 4음 이상 덩어리는 와이퍼, 레인 50ms.
+        sealed class Barrage { public int A, B, First, Last, K, MaxBlock, NeedK; public bool ByBeat; public double D, T0; }
+
+        // 음 i가 든 칸 번호 (칸 크기 = D × scale; 박을 알면 박 단위, 모르면 초 단위)
+        static long BlockOf(Note n, Barrage br, double scale)
+        {
+            double x = br.ByBeat ? n.Beat / (br.D * scale) : (n.Time - br.T0) / (br.D * scale);
+            return (long)Math.Floor(x + 1e-4);
+        }
+
+        static List<Barrage> FindBarrages(List<Unit> units, List<Note> notes, FingerOptions o, bool[] four, bool[] skip)
+        {
+            var list = new List<Barrage>();
+            int c = units.Count;
+            for (int a = 0; a < c;)
+            {
+                if (skip[a]) { a++; continue; }
+                int b = a;
+                while (b + 1 < c && !skip[b + 1] && units[b + 1].Time - notes[units[b].Start + units[b].Count - 1].Time <= o.BarrageGapSec + 1e-9) b++;
+                int first = units[a].Start, last = units[b].Start + units[b].Count - 1, cnt = last - first + 1;
+                bool ok = cnt >= o.BarrageMinNotes && (notes[last].Time - notes[first].Time) / (cnt - 1) <= o.BarrageAvgSec + 1e-9;
+                for (int k = a; k <= b && ok; k++)
+                {
+                    if (!four[k] || units[k].Count > 8) ok = false;
+                    for (int q = 0; q < units[k].Count && ok; q++) if (notes[units[k].Start + q].IsHold) ok = false;
+                }
+                if (ok)
+                {
+                    var br = new Barrage { A = a, B = b, First = first, Last = last, T0 = notes[first].Time };
+                    // 칸 크기: 박 길이를 알면 BarrageBlockSec에 가장 가까운 1/2^n박
+                    double db = notes[last].Beat - notes[first].Beat, dt = notes[last].Time - notes[first].Time;
+                    if (!double.IsNaN(db) && !double.IsInfinity(db) && db > 0.05 && dt > 0)
+                    {
+                        double beatSec = dt / db, f = 1.0, best = double.PositiveInfinity;
+                        for (int e = 0; e <= 7; e++)
+                        {
+                            double fr = 1.0 / (1 << e), d = Math.Abs(fr * beatSec - o.BarrageBlockSec);
+                            if (d < best) { best = d; f = fr; }
+                        }
+                        br.ByBeat = true; br.D = f;
+                    }
+                    else { br.ByBeat = false; br.D = o.BarrageBlockSec; }
+                    var cntBlock = new Dictionary<long, int>();
+                    for (int i = first; i <= last; i++)
+                    {
+                        long k = BlockOf(notes[i], br, 1.0);
+                        int v; cntBlock.TryGetValue(k, out v); cntBlock[k] = v + 1;
+                    }
+                    foreach (int v in cntBlock.Values) br.MaxBlock = Math.Max(br.MaxBlock, v);
+                    // 같은 손이 BarrageReuseSec 안에 돌아오지 않으려면 덩어리에 몇 음이 필요한지 (손이 두 덩어리마다 돌아온다)
+                    var gs = new List<double>();
+                    for (int i = first + 1; i <= last; i++) gs.Add(notes[i].Time - notes[i - 1].Time);
+                    gs.Sort();
+                    double med = Math.Max(1e-4, gs[gs.Count / 2]);
+                    br.NeedK = (int)Math.Ceiling(o.BarrageReuseSec / (2 * med) - 1e-9);
+                    list.Add(br);
+                }
+                a = b + 1;
+            }
+            // 가까운 폭타끼리 같은 키 수 (가장 빽빽한 칸 기준, 4~8).
+            // 칸 덩어리로는 같은 손이 BarrageReuseSec 안에 돌아오면 8음(16키 쓸기)까지 키운다 (지퍼 PUS 72.9초 4800 BPM = 한 손 8키 쓸기)
+            for (int i = 0; i < list.Count;)
+            {
+                int j = i, mx = list[i].MaxBlock, need = list[i].NeedK;
+                while (j + 1 < list.Count && notes[list[j + 1].First].Time - notes[list[j].Last].Time < o.BarrageClusterSec) { j++; mx = Math.Max(mx, list[j].MaxBlock); need = Math.Max(need, list[j].NeedK); }
+                int k = Math.Max(4, Math.Min(8, mx));
+                if (need > k) k = 8;
+                for (int q = i; q <= j; q++) list[q].K = k;
+                i = j + 1;
+            }
+            return list;
+        }
+
+        // 음 [i, j]를 칸(D × scale)으로 나눠 덩어리로: 칸의 음이 K 이하면 한 덩어리, 넘으면 반 칸으로
+        static void BarrageChunks(List<Note> notes, int i, int j, Barrage br, double scale, List<int[]> chunks)
+        {
+            int s = i;
+            while (s <= j)
+            {
+                long blk = BlockOf(notes[s], br, scale);
+                int e = s;
+                while (e + 1 <= j && BlockOf(notes[e + 1], br, scale) == blk) e++;
+                int n = e - s + 1;
+                if (n <= br.K) chunks.Add(new[] { s, e });
+                else if (scale > 0.13) BarrageChunks(notes, s, e, br, scale / 2, chunks);
+                else for (int q = s; q <= e; q += br.K) chunks.Add(new[] { q, Math.Min(e, q + br.K - 1) });
+                s = e + 1;
+            }
+        }
+
+        // 손 h의 키: 우선순위(검 > 중 > 약 > 소 > 엄지 > 엄지2 > 손날1 > 손날2) 앞에서 덩어리 음 수만큼을 밖→안(16키 쓸기 순서)으로.
+        //  그 키를 누를 시각(press[q], 밖→안 차례)에 BarrageReuseSec만큼 쉬지 않았으면 쉰 키(우선순위 순, 없으면 가장 오래 쉰 키)로 바꾼다
+        static List<int> BarrageKeys(Layout layout, int h, double[] press, double[] lastUse, double reuse)
+        {
+            int n = press.Length;
+            var pr = layout.ByPriority[h];
+            var keys = new List<int>();
+            for (int q = 0; q < n && q < pr.Count; q++) keys.Add(pr[q]);
+            Comparison<int> bySweep = (x, y) => Array.IndexOf(Sweep8, layout.Roles[x]).CompareTo(Array.IndexOf(Sweep8, layout.Roles[y]));
+            for (int iter = 0; iter < 4; iter++)
+            {
+                keys.Sort(bySweep);
+                int bad = -1;
+                for (int q = 0; q < keys.Count; q++) if (press[q] - lastUse[keys[q]] < reuse - 1e-9) { bad = q; break; }
+                if (bad < 0) break;
+                int repl = -1;
+                foreach (int s in pr) if (!keys.Contains(s) && press[bad] - lastUse[s] >= reuse - 1e-9) { repl = s; break; }
+                if (repl < 0)
+                {
+                    double best = lastUse[keys[bad]];
+                    foreach (int s in pr) if (!keys.Contains(s) && lastUse[s] < best) { best = lastUse[s]; repl = s; }
+                }
+                if (repl < 0) break;
+                keys[bad] = repl;
+            }
+            keys.Sort(bySweep);
+            return keys;
+        }
+
+        static void AssignBarrage(List<Note> notes, Barrage br, Layout layout, FingerOptions o, State st, Plan plan, int main, double[] handAt)
+        {
+            var chunks = new List<int[]>();
+            BarrageChunks(notes, br.First, br.Last, br, 2.0, chunks);
+            // 같이 누르는 음(SimulGapSec 안)은 한 덩어리로: 경계에 걸리면 앞 덩어리에 붙인다 (앞 덩어리가 8음이면 그대로)
+            for (int c = 0; c + 1 < chunks.Count; c++)
+            {
+                int[] a = chunks[c], bb = chunks[c + 1];
+                while (bb[0] <= bb[1] && a[1] - a[0] + 1 < 8 && notes[bb[0]].Time - notes[a[1]].Time <= o.SimulGapSec + 1e-9) { a[1]++; bb[0]++; }
+                if (bb[0] > bb[1]) { chunks.RemoveAt(c + 1); c--; }
+            }
+            // 첫 덩어리는 주손(오른손) (지퍼는 폭타를 늘 주손부터: 2024 17·21·66·89·119·123·125·129초, 앞 음 손과 상관없이).
+            // 주손이 손속 안쪽(HandSec)에서 막 쳤으면 부손
+            int h = main;
+            Note prev = br.First > 0 ? notes[br.First - 1] : null;
+            if (prev != null && prev.Hand == main && notes[br.First].Time - prev.Time < o.HandSecOf(main) - 1e-9 && layout.ByPriority[1 - main].Count > 0) h = 1 - main;
+            if (layout.ByPriority[h].Count == 0) h = 1 - h;
+            int sec = BarrageBase + br.A;
+            plan.Barrages++;
+            // 키마다 마지막으로 누른 시각 (폭타 바로 앞 0.3초의 음까지)
+            var lastUse = new double[layout.Count];
+            for (int s = 0; s < layout.Count; s++) lastUse[s] = double.NegativeInfinity;
+            for (int i = br.First - 1; i >= 0 && notes[br.First].Time - notes[i].Time < 0.3; i--)
+                if (notes[i].Slot >= 0) lastUse[notes[i].Slot] = Math.Max(lastUse[notes[i].Slot], notes[i].Time);
+            foreach (int[] ch in chunks)
+            {
+                int n = ch[1] - ch[0] + 1;
+                var press = new double[Math.Min(n, layout.ByPriority[h].Count)];
+                for (int q = 0; q < press.Length; q++) press[q] = notes[ch[0] + q].Time;
+                List<int> keys = BarrageKeys(layout, h, press, lastUse, o.BarrageReuseSec);
+                int id = BarrageRollBase + ch[0];
+                for (int q = 0; q < n; q++)
+                {
+                    Note note = notes[ch[0] + q];
+                    var pref = new List<int>();
+                    if (keys.Count > 0) pref.Add(keys[q % keys.Count]);
+                    foreach (int s in keys) if (!pref.Contains(s)) pref.Add(s);
+                    foreach (int s in layout.ByPriority[h]) if (!pref.Contains(s)) pref.Add(s);
+                    foreach (int s in layout.ByPriority[1 - h]) if (!pref.Contains(s)) pref.Add(s);
+                    int slot = st.Pick(pref, note, plan, false);
+                    Propose(note, slot, layout);
+                    note.Tier = 2 * Math.Max(n, 1);
+                    note.Section = sec;
+                    note.Burst = true;
+                    note.Barrage = true;
+                    // 4음 이상 덩어리는 와이퍼로 뗀다 (지퍼 16키: 소·손날2 150ms → 엄지·검 50ms, 바깥을 오래. 질주 8키·16키와 같게)
+                    note.Wiper = n >= 4;
+                    lastUse[slot] = note.Time;
+                    note.RollId = id;
+                    note.RollTail = q > 0;
+                    note.Label = "폭타 " + (2 * n) + "키 · " + Patterns.HandName(layout.Hand[slot]) + " " + Patterns.RoleName(layout.Roles[slot]);
+                }
+                handAt[h] = Math.Max(handAt[h], notes[ch[1]].Time);
+                if (layout.ByPriority[1 - h].Count > 0) h = 1 - h;
+            }
+            plan.MaxTier = Math.Max(plan.MaxTier, 2 * br.K);
         }
 
         // ---- 각도 트릴 (사용자 규칙 2.9.2) ----

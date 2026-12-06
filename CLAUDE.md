@@ -1,7 +1,7 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.6).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.7).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
 GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 커밋해서 올린다.
@@ -46,6 +46,12 @@ GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 �
   박 안 같은 손 칸(0.75·1.0 오른손, 0.25·0.5 왼손)이면 한 손 약중 → 검엄 (`Fingering.WindowChordPair`, 짝 머리 손은 박 칸 손).
   짝 뒤 동타가 혼자 남고 바로 뒤에 동타가 이어지거나, 짝 바로 앞 동작이 이미 같은 손이면 예전처럼 동타마다 번갈아.
   2키기반 빠르기의 동타 줄은 그대로 정박 오른손 · 엇박 왼손. 테스트 "피포피포 16분 동타 연속"(예전 규칙: 동타마다 번갈아 → 2+2로 바꿈).
+- **폭타 = 지퍼식 덩어리** (3.0.7, 2026-12-06 사용자 "지퍼처럼 바꿔", 지퍼 Hello (BPM) 2024 키뷰어): 음 간격 31ms 이하로 12음 넘게, 평균 25ms 이하인
+  4키기반 구간(`Fingering.FindBarrages/AssignBarrage`, `FingerOptions.Barrage*`). 덩어리째 손을 번갈아(첫 덩어리는 늘 주손), 덩어리 음 수 n만큼 그 손 키
+  (우선순위 앞 n개를 밖→안: 4 소약중검 · 5 +엄지 · 6 +엄지2 · 8 = 16키 쓸기). 덩어리 = 60ms에 가까운 1/2ⁿ박 칸 D: 2초 안 폭타 중 가장 빽빽한 칸 음 수가 K(4~8),
+  2D 음이 K 이하면 2D, 넘으면 D. 같은 키는 115ms(`BarrageReuseSec`) 넘게 쉬고(지퍼: 모든 손가락 117~133ms), 칸 덩어리로 같은 손이 그 안에 돌아오면 K = 8.
+  레인 50ms(`BarrageHoldSec`), 4음 이상 덩어리는 와이퍼. **폭타 구간에서는 질주 3연타 12키·각도 트릴 12·16키·비트 짝(32비트 8키·64비트 이상 16키)보다 폭타가 먼저**
+  (그보다 느린 곳은 아래 규칙 그대로). 테스트 `BarrageTests`. 분석·데이터: `docs/expert-video-analysis.md`, `tools/jipper/`.
 - **4키기반 설정은 질주가 이어지면 600 BPM까지 4키 유지** (2026-11-30 GEARS OF FATE 61~66초 723 BPM 질주): `FingerOptions.FourKeyKeepBpm`
   (Settings: 4키기반 600, 2키기반 0 = 유지 없음).
 - **4키 사이에 낀 구간은 기반 설정대로** (2026-12-03 "2키기반 설정일때랑 4키기반일때랑 구분해서 하자 비슷한 구간들도 다 이런방식으로"):
@@ -96,7 +102,8 @@ GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 �
   - `KeyNames.cs` 키 이름↔VK, `Layout`(역할: 검지·중지·약지·소지·엄지1·2·손날1·2 = 우선순위 순), `Layout.Parse`(빈 칸은 `-`)
   - `PressBuilder.cs` 타일 → 입력(미드스핀, 홀드는 다음 타일에서 뗌, 다중탭, 박자 위치, 공이 도는 각도 `Note.Angle`)
   - `Fingering.cs` 동타 묶기, 2키기반 / 4키기반 구간(`FourKeySpots`, 타일 BPM 기준) / 4구간 흐름(`Zone`, `TailSize`, `GroupShape`, `PosShape`),
-    일직선 질주(`FindBursts`) / 각도 트릴(`FindTrills`), 16키 쓸기(`Sweep8`), 사람 손 밖 빠르기(`FastZone`, 한 손 롤로)
+    일직선 질주(`FindBursts`) / 각도 트릴(`FindTrills`), 16키 쓸기(`Sweep8`), 사람 손 밖 빠르기(`FastZone`, 한 손 롤로),
+    폭타(`FindBarrages`/`AssignBarrage`, 3.0.7: 덩어리째 손 번갈아, 질주·트릴·비트 짝보다 먼저)
   - `Patterns.cs` 24·32·48·64비트 짝 타법
   - `Strikes.cs` 손 타격 스케줄(손속, 동시입력 오차 E), 키 배정
   - `Planner.cs` 전체 파이프라인 + 엄지·손날 단독 고치기(`FixLoneThumbs`) + 키 이벤트 + 와이퍼 떼기(`SyncReleases`)
@@ -111,7 +118,8 @@ GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 �
 - `src/Main.cs` UMM 설정 창, `src/Settings.cs` Settings.txt (Version 5: 키 배치 · `Base` · 표시 · 단축키 막기만)
 - `tests/Test.cs` 불변식 검사 (마지막 줄 `ALL OK`). 3.0·3.0.1 규칙은 `ThreeZeroTests`. 예전 4키 모양 테스트는 `FourKeyBpm = 800`(4키기반 설정)으로 본다
 - `tools/` 맵 시뮬레이션: `Parse.cs`/`parse.py`(.adofai → 타일 시각), `Sim.cs`(계획 돌려 보기), `rain.py`(키뷰어 레인 PNG),
-  `tufreplay.py`(TUFReplay 기록 ↔ 계획: 빠진·늦은 누름, 손 키, 죽기 직전 타임라인)
+  `tufreplay.py`(TUFReplay 기록 ↔ 계획: 빠진·늦은 누름, 손 키, 죽기 직전 타임라인),
+  `jipper/`(지퍼 키뷰어 누름 데이터 GEARS·Hello (BPM) 2024와 분석 스크립트, 읽는 법은 그 README)
 - `docs/` 자료 조사 · 고수 영상 분석
 - `stubs/` 게임 없이 컴파일하기 위한 UnityEngine/UMM 스텁 (리눅스 build.sh 전용)
 

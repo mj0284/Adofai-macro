@@ -41,6 +41,7 @@ namespace TabeopMacro.Core
             };
             if (plan.Rolls > 0) parts.Add("동타+1키 롤 " + plan.Rolls);
             if (plan.Bursts > 0) parts.Add("질주 묶음 " + plan.Bursts);
+            if (plan.Barrages > 0) parts.Add("폭타 " + plan.Barrages);
             if (plan.Trills > 0) parts.Add("트릴 " + plan.Trills);
             if (plan.PatternPairs > 0)
             {
@@ -83,13 +84,15 @@ namespace TabeopMacro.Core
                 for (int k = i - 1; k >= 0; k--) { double d = t - notes[k].Time; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
                 for (int k = i + 1; k < n; k++) { double d = notes[k].Time - t; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
                 len[i] = o.HoldFor(layout.Roles[notes[i].Slot], g, notes[i].Tier >= 4);
+                // 폭타는 짧게 (3.0.7, 지퍼 Hello (BPM) 2024 4000~8000 BPM 레인 중앙값 50ms)
+                if (notes[i].Barrage) len[i] = Math.Min(len[i], o.BarrageHoldSec);
             }
             // 한 손 2동타: 안쪽 키 × 1.35, 바깥 키 × 0.75 ("2동타는 안이 굵고 밖이 짧은 레인")
             for (int i = 0; i + 1 < n; i++)
             {
                 Note a = notes[i], b = notes[i + 1];
                 if (a.Chord < 0 || a.Chord != b.Chord || (i + 2 < n && notes[i + 2].Chord == a.Chord) || (i > 0 && notes[i - 1].Chord == a.Chord)) continue;
-                if (a.Slot < 0 || b.Slot < 0 || layout.Hand[a.Slot] != layout.Hand[b.Slot]) continue;
+                if (a.Slot < 0 || b.Slot < 0 || layout.Hand[a.Slot] != layout.Hand[b.Slot] || a.Barrage || b.Barrage) continue;
                 bool aInner = Layout.SpatialRank(layout.Roles[a.Slot]) < Layout.SpatialRank(layout.Roles[b.Slot]);
                 len[aInner ? i : i + 1] *= 1.35;
                 len[aInner ? i + 1 : i] *= 0.75;
@@ -342,9 +345,10 @@ namespace TabeopMacro.Core
                     foreach (int i in cand)
                         foreach (int j in g)
                             if (notes[j].Slot == notes[i].Slot) { repeat = true; break; }
-                    // 와이퍼 묶음과 같은 시각 묶음은 섞지 않는다
-                    bool wiper = true;
-                    foreach (int i in cand) wiper &= notes[i].Wiper;
+                    // 와이퍼 묶음과 같은 시각 묶음은 섞지 않는다. 한 타격에 둘이 섞이면(폭타 덩어리 경계가 동시입력으로 묶임) 같은 시각으로
+                    bool wiper = true, anyWiper = false;
+                    foreach (int i in cand) { wiper &= notes[i].Wiper; anyWiper |= notes[i].Wiper; }
+                    if (anyWiper && !wiper) foreach (int i in cand) notes[i].Wiper = false;
                     bool kind = g.Count > 0 && notes[g[0]].Wiper != wiper;
                     // 와이퍼: 밖안 쓸기가 다시 바깥 손가락으로 돌아가면 새 바퀴 (한 바퀴 중간에서 묶음이 시작돼 레인이 꼬이지 않게)
                     int minRank = int.MaxValue, maxRank = int.MinValue;
