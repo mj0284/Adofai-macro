@@ -25,5 +25,5 @@
 
 `h24lib.py` 공용(키 역할·좌우 바꿈·정렬), `h24ana.py` 시각 맞추기 + 2초마다 키 수, `h24keys.py` 2초마다 키별 누름 수,
 `h24win.py` 0.5초마다 키 집합, `h24seq.py` 프레임마다 누름 순서, `h24chunk.py` 타일마다 손·덩어리 크기, `h24lane.py` 레인·손 안 순서,
-`h24reuse.py` 손가락별 재입력 간격, `h24cmp.py` 매크로 손과 비교. `gears_*.py`는 GEARS 분석(3.0.5).
+`h24reuse.py` 손가락별 재입력 간격, `h24cmp.py` 매크로 손과 비교, `h24phase.py` 폭타 손과 박 칸 짝·홀, `h24first.py` 폭타 첫 덩어리 손. `gears_*.py`는 GEARS 분석(3.0.5).
 스크립트는 작업 폴더에 `h24/presses.txt`, `maps/h2024_tiles.csv`, `maps/h2024_sim<태그>.txt`가 있다고 본다.
