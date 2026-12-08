@@ -4,7 +4,7 @@
 SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.7).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
-GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 커밋해서 올린다.
+GitHub 저장소: `mj0284/Adofai-macro` (비공개, main). 버전을 올리면 커밋·푸시하고 **GitHub 릴리스로도 올린다** (2026-12-08 사용자 "저장소에 릴리스로 올리는거 아니었나", 3.0.7부터).
 
 ## 사용자가 정한 타법 규칙 (바꾸지 말 것, 바꿀 땐 먼저 물어보기)
 
@@ -169,6 +169,8 @@ events.csv: 머리줄 `이름|…;손|…;VK|…`, 줄마다 시각·슬롯·누
 - 사용자가 맵을 주면 `Parse.exe`·`Sim.exe`로 그 구간을 직접 돌려 보고 키·손·오차·뗌을 확인한 뒤 고친다.
 - 영상(키뷰어)을 보려면 ffmpeg이 없으니 built-in 브라우저로: 로컬 파일은 PowerShell HttpListener로 localhost에 띄우고,
   유튜브는 그대로 열어서 `video`를 canvas에 그려 키 칸 밝기를 프레임마다 읽는다 (`docs/expert-video-analysis.md`의 방법).
-- 버전을 올리면 `Info.json`과 `README.md`의 "N에서 바뀐 점"을 같이 고치고 GitHub에 올린다.
+- 버전을 올리면 `Info.json`과 `README.md`의 "N에서 바뀐 점"을 같이 고치고 GitHub에 올린다. 푸시한 뒤 릴리스: 태그 `vX.Y.Z`, 제목 `TabeopMacro X.Y.Z`,
+  첨부 `TabeopMacro-X.Y.Z.zip` = `TabeopMacro/` 폴더 안 `Info.json`·`TabeopMacro.dll`(build)·`README.md` (Settings.txt 빼고, zip 경로는 `/` — PowerShell 5.1 Compress-Archive는 `\`라 파이썬 zipfile로),
+  노트 = README의 "X.Y.Z에서 바뀐 점" + 설치 방법. `gh release create vX.Y.Z zip --target main --notes-file …` (`--target`에 짧은 SHA는 안 됨).
 - 판정 창: XPerfect ±16.67ms, 엄격 Perfect ±25ms, Perfect ±30°. 오차는 동시입력 오차 E(기본 15ms, 손 간격의 1/4 이상) 안.
 - 실제 게임 동작(SkyHook 비동기 입력, 훅, SendInput)은 윈도우에서만 확인 가능 — 추측으로 단정하지 말고 사용자에게 확인 요청.
