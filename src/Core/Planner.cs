@@ -97,8 +97,29 @@ namespace TabeopMacro.Core
                 len[aInner ? i : i + 1] *= 1.35;
                 len[aInner ? i + 1 : i] *= 0.75;
             }
+            // 한 손 3·4동타 (3.0.8, 사용자 "레인길이 안이 길고 밖에 짧도록"): 가장 안쪽 키 = 그 키 × 1.35 (2동타 안쪽과 같음),
+            //  바깥으로 갈수록 줄여 가장 바깥은 안쪽 레인의 2/3 (2동타 검 112ms · 중 75ms 비율)
+            for (int i = 0; i < n;)
+            {
+                int j = i + 1;
+                if (notes[i].Chord >= 0) while (j < n && notes[j].Chord == notes[i].Chord) j++;
+                for (int h = 0; h < 2 && j - i >= 3; h++)
+                {
+                    var mine = new List<int>();
+                    for (int k = i; k < j; k++)
+                        if (notes[k].Slot >= 0 && layout.Hand[notes[k].Slot] == h && !notes[k].Barrage && !notes[k].IsHold) mine.Add(k);
+                    if (mine.Count < 3) continue;
+                    mine.Sort((x, y) => Layout.SpatialRank(layout.Roles[notes[x].Slot]).CompareTo(Layout.SpatialRank(layout.Roles[notes[y].Slot])));
+                    double inner = len[mine[0]] * 1.35;
+                    for (int k = 0; k < mine.Count; k++) len[mine[k]] = inner * (1 - ChordOuterCut * k / (mine.Count - 1));
+                }
+                i = j;
+            }
             return len;
         }
+
+        // 3·4동타 레인: 가장 바깥 키는 가장 안쪽 키 레인의 (1 - 이 값)
+        const double ChordOuterCut = 1.0 / 3;
 
         // 타격마다 누름/뗌 시각을 정한다. 같은 키를 다시 누르기 전에 반드시 뗀다.
         public static KeyEvent[] BuildEvents(Plan plan, Layout layout, FingerOptions o)

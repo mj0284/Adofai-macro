@@ -391,22 +391,40 @@ namespace TabeopMacro.Core
                 double period = double.PositiveInfinity;
                 for (int q = i; q < j; q++) period = Math.Min(period, units[list[q + 1].A].Time - units[list[q].A].Time);
                 int level = 0;
+                double inner = double.PositiveInfinity;   // 묶음 안 음 간격
+                for (int q = i; q <= j; q++) inner = Math.Min(inner, units[list[q].A + 1].Time - units[list[q].A].Time);
                 if (size == 3)
                     level = period >= o.RecoveryOf(Role.Middle) ? 0 : 2 * period >= o.RecoveryOf(Role.Ring) ? 1 : 2;
                 else if (size == 4)
                     level = period >= o.RecoveryOf(Role.Middle) ? 0 : 2 * period >= o.RecoveryOf(Role.Pinky) ? 1 : 2;
+                if (level > 0 && (size == 3 || size == 4) && TwoKeyLevel0(o, size, period, inner, 1.0)) level = 0;
                 for (int q = i; q <= j; q++) { list[q].Level = level; list[q].Index = q - i; }
                 i = j + 1;
             }
             return list;
         }
 
+        // 2키기반 질주는 3키·4키(주손 2음 롤 → 부손)로 칠 수 있으면 3키·4키 (3.0.8, PP67 GEARS OF FATE 2키기반: 32분 3음·4음을 3키·4키로).
+        //  같은 손가락은 회복의 절반까지 당겨 쓰고(2키기반 구간 규칙과 같은 기준), 한 손이 롤을 치고 다음 머리까지 (size-1)음이 손속 안이어야 한다
+        //  (피포피포 148초 21.7ms 트릴이 3키로 손속에 걸리던 것). 그보다 빠른 곳의 6·8·12·16키는 4키기반과 같은 계산
+        static bool TwoKeyLevel0(FingerOptions o, int size, double period, double g, double margin)
+        {
+            return o.TwoKeyRuns && period >= 0.5 * o.RecoveryOf(Role.Middle) * margin - 1e-9 && (size - 1) * g >= o.HandSec - 1e-9;
+        }
+
         // 묶음의 음마다 칠 키 (차례대로)
-        static List<int> BurstKeys(Layout layout, Burst bu, int size, int main, RollStyle style, out string name)
+        static List<int> BurstKeys(Layout layout, Burst bu, int size, int main, RollStyle style, bool twoKey, out string name)
         {
             int off = 1 - main;
             var keys = new List<int>();
-            if (size == 3 && bu.Level == 0)
+            if (size == 3 && bu.Level == 0 && twoKey)
+            {
+                // 2키기반 질주 (3.0.8, PP67): 주손 중지 → 검지 롤, 그다음 부손 검지 (2 1)
+                keys.AddRange(HandSeq(layout, main, 2, style));
+                keys.AddRange(HandSeq(layout, off, 1, style));
+                name = "3연타 2 1 (3키)";
+            }
+            else if (size == 3 && bu.Level == 0)
             {
                 // 1 2 (사용자 답): 부손(왼손) 검지 1 → 주손(오른손) 2 (밖안이면 중지 → 검지)
                 keys.AddRange(HandSeq(layout, off, 1, style));
@@ -489,7 +507,7 @@ namespace TabeopMacro.Core
         {
             int size = bu.B - bu.A + 1;
             string name;
-            List<int> keys = BurstKeys(layout, bu, size, main, o.Style, out name);
+            List<int> keys = BurstKeys(layout, bu, size, main, o.Style, o.TwoKeyRuns, out name);
             int sec = BurstBase + bu.A;
             int prevHand = -1, runId = -1;
             plan.Bursts++;
@@ -565,18 +583,21 @@ namespace TabeopMacro.Core
         {
             var list = new List<Barrage>();
             int c = units.Count;
+            // 폭타에 넣을 수 있는 묶음: 4키기반, 8음 이하, 홀드 없음. 아닌 묶음(큰 동타·홀드)은 그 자리에서만 폭타를 끊는다
+            // (3.0.8: 예전엔 구간 안에 하나만 있어도 구간 전체를 뺐다 → 777 33초처럼 한 손 묶음 6키·8키로 쳐서 동타 뒤 홑음이 약지·중지)
+            var can = new bool[c];
+            for (int k = 0; k < c; k++)
+            {
+                can[k] = !skip[k] && four[k] && units[k].Count <= 8;
+                for (int q = 0; q < units[k].Count && can[k]; q++) if (notes[units[k].Start + q].IsHold) can[k] = false;
+            }
             for (int a = 0; a < c;)
             {
-                if (skip[a]) { a++; continue; }
+                if (!can[a]) { a++; continue; }
                 int b = a;
-                while (b + 1 < c && !skip[b + 1] && units[b + 1].Time - notes[units[b].Start + units[b].Count - 1].Time <= o.BarrageGapSec + 1e-9) b++;
+                while (b + 1 < c && can[b + 1] && units[b + 1].Time - notes[units[b].Start + units[b].Count - 1].Time <= o.BarrageGapSec + 1e-9) b++;
                 int first = units[a].Start, last = units[b].Start + units[b].Count - 1, cnt = last - first + 1;
                 bool ok = cnt >= o.BarrageMinNotes && (notes[last].Time - notes[first].Time) / (cnt - 1) <= o.BarrageAvgSec + 1e-9;
-                for (int k = a; k <= b && ok; k++)
-                {
-                    if (!four[k] || units[k].Count > 8) ok = false;
-                    for (int q = 0; q < units[k].Count && ok; q++) if (notes[units[k].Start + q].IsHold) ok = false;
-                }
                 if (ok)
                 {
                     var br = new Barrage { A = a, B = b, First = first, Last = last, T0 = notes[first].Time };
@@ -674,6 +695,19 @@ namespace TabeopMacro.Core
         {
             var chunks = new List<int[]>();
             BarrageChunks(notes, br.First, br.Last, br, 2.0, chunks);
+            // 1~2음 덩어리는 이웃 덩어리에 붙인다 (3.0.8: 칸 경계에 걸린 한두 음이 따로 손을 바꿔 "폭타 2키"로 2키 교대처럼 보이던 것).
+            //  더 가까운 쪽(음 사이 간격이 짧은 쪽)에, 합쳐서 8음 이하일 때만
+            for (int c = 0; c < chunks.Count; c++)
+            {
+                int[] me = chunks[c];
+                if (me[1] - me[0] + 1 > 2 || chunks.Count < 2) continue;
+                int[] pv = c > 0 ? chunks[c - 1] : null, nx = c + 1 < chunks.Count ? chunks[c + 1] : null;
+                double gp = pv != null && pv[1] - pv[0] + 1 + me[1] - me[0] + 1 <= 8 ? notes[me[0]].Time - notes[pv[1]].Time : double.PositiveInfinity;
+                double gn = nx != null && nx[1] - nx[0] + 1 + me[1] - me[0] + 1 <= 8 ? notes[nx[0]].Time - notes[me[1]].Time : double.PositiveInfinity;
+                if (double.IsPositiveInfinity(gp) && double.IsPositiveInfinity(gn)) continue;
+                if (gp <= gn) { pv[1] = me[1]; chunks.RemoveAt(c); c--; }
+                else { nx[0] = me[0]; chunks.RemoveAt(c); c--; }
+            }
             // 같이 누르는 음(SimulGapSec 안)은 한 덩어리로: 경계에 걸리면 앞 덩어리에 붙인다 (앞 덩어리가 8음이면 그대로)
             for (int c = 0; c + 1 < chunks.Count; c++)
             {
@@ -786,10 +820,13 @@ namespace TabeopMacro.Core
             //  4키로도 회복이 겨우 맞지만 반 박씩 한 손으로 소약중검 쓸기 = 8키)
             int level = period >= o.RecoveryOf(Role.Middle) * (size == 4 ? TrillFourMargin : 1.0) ? 0
                 : 2 * period >= o.RecoveryOf(size == 3 ? Role.Ring : Role.Pinky) ? 1 : 2;
+            if (level > 0 && TwoKeyLevel0(o, size, period, g, size == 4 ? TrillFourMargin : 1.0)) level = 0;
             // 묶음마다 손을 바꾸면 한 손의 롤 끝에서 다음 롤 머리까지 (size+1)음. 손속이 못 따라가면 트릴로 치지 않는다
             if (level > 0 && (size + 1) * g < o.HandSec - 1e-9) return null;
             // 한 묶음에 다 들어가는 짧은 트릴은 박 칸으로 나누지 않고 첫 음부터 한 손 쓸기 (3.0.5, 지퍼 GEARS OF FATE 87초 32분 4음 = 왼 소약중검)
             if (level > 0 && b - a + 1 <= size) onBeat = false;
+            // 2키기반 3키·4키 트릴은 첫 음부터 묶음: 머리 손이 2음 롤(중 → 검)로 시작 (3.0.8, PP67 GEARS OF FATE 86~107초)
+            if (level == 0 && o.TwoKeyRuns) onBeat = false;
             return new TrillRun { A = a, B = b, Size = size, Level = level, Class = cls, OnBeat = onBeat };
         }
 
@@ -799,7 +836,7 @@ namespace TabeopMacro.Core
             int size = tr.Size;
             // 트릴 첫 음을 칠 손이 손속상 아직 못 치고(바로 앞 동타 등) 반대 손은 칠 수 있으면 트릴 전체의 손 차례를 한 칸 민다
             // (6키부터는 묶음 차례, 4키는 묶음 안 두 손 자리). 3키(왼1 오2)는 그대로
-            int flipIdx = 0, flipPos = 0;
+            int flipIdx = 0, flipPos = 0, leadHand = -1;
             int step = tr.Level == 2 ? 2 : 1;   // 묶음 차례를 이만큼 밀면 손이 바뀐다 (12·16키는 한 손이 두 묶음)
             if (!tr.OnBeat && tr.Level > 0)
             {
@@ -826,6 +863,9 @@ namespace TabeopMacro.Core
                         // 16키(4음)는 한 손이 두 묶음을 이어 쓸어서(오·오·왼·왼) 두 묶음을 밀어야 손이 바뀐다
                         if (tr.Level > 0) flipIdx = (flipIdx + step) % 4;
                         else if (size == 4) flipPos = 2;
+                        // 2키기반 3키(주손 2 → 부손 1): 첫 음만 비어 있는 손 검지로 치고 그다음 음부터 주손 머리 (3.0.8, PP67 GEARS OF FATE 25초.
+                        //  예전엔 앞 동타를 친 손이 롤 머리를 못 쳐서 음마다 반대 손으로 밀리며 트릴 전체가 왼 중 → 왼 검 → 오 검으로 어긋났다)
+                        else if (size == 3 && o.TwoKeyRuns && !tr.OnBeat) leadHand = 1 - h0;
                     }
                 }
             }
@@ -839,12 +879,14 @@ namespace TabeopMacro.Core
             {
                 Note note = notes[units[k].Start];
                 // 박에 맞춘 자리: 박 칸 번호 → 묶음 번호와 묶음 안 자리 (박을 모르면 트릴 첫 음부터 센다)
-                long s = TrillStep(note, tr, k - tr.A);
+                long s = TrillStep(note, tr, k - tr.A - (leadHand >= 0 ? 1 : 0));
                 long grp = FloorDiv(s, size);
-                int pos = (int)((s - grp * size + flipPos) % size);
+                int pos = (int)(((s - grp * size + flipPos) % size + size) % size);
                 int idx = (int)(((grp + flipIdx) % 4 + 4) % 4);
                 List<int> keys;
-                if (!keysOf.TryGetValue(idx, out keys)) keysOf[idx] = keys = TrillKeys(layout, tr, idx, size, main, o);
+                if (leadHand >= 0 && k == tr.A) keys = HandSeq(layout, leadHand, 1, o.Style);
+                else if (!keysOf.TryGetValue(idx, out keys)) keysOf[idx] = keys = TrillKeys(layout, tr, idx, size, main, o);
+                if (leadHand >= 0 && k == tr.A) pos = 0;
                 int want = pos < keys.Count ? keys[pos] : -1;
                 var pref = new List<int>();
                 if (want >= 0) pref.Add(want);
@@ -885,7 +927,7 @@ namespace TabeopMacro.Core
         static List<int> TrillKeys(Layout layout, TrillRun tr, int idx, int size, int main, FingerOptions o)
         {
             string unused;
-            return BurstKeys(layout, new Burst { Level = tr.Level, Index = idx }, size, main, o.Style, out unused);
+            return BurstKeys(layout, new Burst { Level = tr.Level, Index = idx }, size, main, o.Style, o.TwoKeyRuns, out unused);
         }
 
         static long FloorDiv(long a, long b)
@@ -1024,10 +1066,30 @@ namespace TabeopMacro.Core
                     int total = 0;
                     for (int q = k; q <= e; q++) total += units[q].Count;
                     int sh = BeatWindowHand(notes[unit.Start].Beat, main);
+                    // 2키기반 쓸기는 박 위치와 상관없이 주손 머리 (3.0.8, PP67: 질주·쓸기 머리는 거의 늘 오른손 롤, 끝은 부손이라 다음 질주도 주손).
+                    //  주손이 막 쳤으면 아래에서 반대 손
+                    if (o.TwoKeyRuns && layout.Inner[main].Count > 0) sh = main;
                     if (sh < 0 || layout.Inner[sh].Count == 0) sh = prevHand >= 0 && layout.Inner[1 - prevHand].Count > 0 ? 1 - prevHand : main;
                     if (t - handAt[sh] < o.HandSecOf(sh) - 1e-9 && t - handAt[1 - sh] >= o.HandSecOf(1 - sh) - 1e-9 && layout.Inner[1 - sh].Count > 0) sh = 1 - sh;
                     List<int> sw = OneHand(layout, sh, total, o.Style);
+                    // 2키기반 질주 (3.0.8, PP67 GEARS OF FATE 2키기반 86~95초): 한 손으로 다 쓸지 않고 주손이 동타 + 홑음 하나(약중 → 검)나
+                    //  홑음 둘(중 → 검)까지, 나머지 홑음은 부손이 밖안으로 (오 약중 → 오 검 → 왼 검, 오 중 → 오 검 → 왼 중 → 왼 검)
+                    int split = -1;
+                    List<int> sw2 = null;
+                    if (o.TwoKeyRuns && layout.Inner[1 - sh].Count > 0)
+                    {
+                        int headN = unit.Count > 1 ? unit.Count + 1 : 2, rest = total - headN;
+                        double tRest = double.NaN;
+                        for (int q = k, c = 0; q <= e && double.IsNaN(tRest); q++) { if (c >= headN) tRest = units[q].Time; c += units[q].Count; }
+                        if (rest >= 1 && rest <= 2 && !double.IsNaN(tRest) && tRest - handAt[1 - sh] >= o.HandSecOf(1 - sh) - 1e-9)
+                        {
+                            sw = OneHand(layout, sh, headN, o.Style);
+                            sw2 = HandSeq(layout, 1 - sh, rest, o.Style);
+                            split = headN;
+                        }
+                    }
                     int id = notes[unit.Start].RollId >= 0 ? notes[unit.Start].RollId : StreamRollBase + unit.Start;
+                    int id2 = -1;
                     int idx = 0;
                     for (int q = k; q <= e; q++)
                     {
@@ -1035,29 +1097,44 @@ namespace TabeopMacro.Core
                         for (int r = 0; r < uq.Count; r++)
                         {
                             Note note = notes[uq.Start + r];
+                            bool second = split >= 0 && idx >= split;
+                            int hq = second ? 1 - sh : sh;
+                            List<int> mine = second ? sw2 : sw;
+                            int mi = second ? idx - split : idx;
                             var pref = new List<int>();
-                            if (idx < sw.Count) pref.Add(sw[idx]);
+                            if (mi < mine.Count) pref.Add(mine[mi]);
                             idx++;
                             // 정한 손가락이 막혔으면 쓸기에 안 쓰는 그 손 키(엄지·손날) 먼저, 뒤에 칠 손가락은 맨 뒤
-                            foreach (int s2 in layout.ByPriority[sh]) if (!pref.Contains(s2) && !sw.Contains(s2)) pref.Add(s2);
-                            foreach (int s2 in layout.ByPriority[sh]) if (!pref.Contains(s2)) pref.Add(s2);
-                            foreach (int s2 in layout.Inner[1 - sh]) if (!pref.Contains(s2)) pref.Add(s2);
+                            foreach (int s2 in layout.ByPriority[hq]) if (!pref.Contains(s2) && !mine.Contains(s2)) pref.Add(s2);
+                            foreach (int s2 in layout.ByPriority[hq]) if (!pref.Contains(s2)) pref.Add(s2);
+                            foreach (int s2 in layout.Inner[1 - hq]) if (!pref.Contains(s2)) pref.Add(s2);
                             int slot = st.Pick(pref, note, plan, false, uq.Count == 1);
                             Propose(note, slot, layout);
-                            note.Tier = 4;
+                            note.Tier = split >= 0 ? total : 4;
                             note.Section = sec;
                             // 음마다 실제로 누른 손가락 이름 (손 묶음 모양은 소약중검 / 약중검)
-                            note.Label = note.IsHold ? "홀드" : "밖안 쓸기 " + total + " · " + Patterns.HandName(layout.Hand[slot]) + " " + Patterns.RoleName(layout.Roles[slot]);
-                            note.RollId = id;
-                            note.RollTail = q > k;
+                            note.Label = note.IsHold ? "홀드" : (split >= 0 ? "2키기반 쓸기 " : "밖안 쓸기 ") + total + " · " + Patterns.HandName(layout.Hand[slot]) + " " + Patterns.RoleName(layout.Roles[slot]);
+                            if (!second)
+                            {
+                                note.RollId = id;
+                                note.RollTail = q > k;
+                            }
+                            else if (sw2.Count > 1)
+                            {
+                                // 부손 두 음(중 → 검)은 그 손의 롤
+                                if (id2 < 0) id2 = StreamRollBase + uq.Start;
+                                note.RollId = id2;
+                                note.RollTail = mi > 0;
+                            }
                             handAt[layout.Hand[slot]] = Math.Max(handAt[layout.Hand[slot]], uq.Time);
                         }
                         if (uq.Count > 1) { plan.Chords++; handChordAt[sh] = uq.Time; }
                     }
                     plan.Rolls++;
                     if (aligned) prevA = Math.Max(prevA, (long)Math.Round(notes[units[e].Start].Beat * 4));
-                    int swPos = layout.Hand[cyc[0]] == sh ? 1 : 3;   // 다음 동작은 반대 손 머리부터
-                    prevK = e; prevHead = false; prevHand = sh;
+                    int endHand = split >= 0 ? 1 - sh : sh;
+                    int swPos = layout.Hand[cyc[0]] == endHand ? 1 : 3;   // 다음 동작은 반대 손 머리부터
+                    prevK = e; prevHead = false; prevHand = endHand;
                     seqPos = (swPos + 1) % 4;
                     k = e;
                     continue;

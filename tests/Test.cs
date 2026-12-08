@@ -640,7 +640,10 @@ static class Test
             if (!e.Down) continue;
             double prev;
             // 폭타 음은 지퍼처럼 모든 손가락 BarrageReuseSec (3.0.7)
-            double need = p.Notes[e.Note].Barrage ? o.BarrageReuseSec : o.RecoveryOf(L.Roles[e.Slot]) * (p.Notes[e.Note].Tier <= 2 ? 0.5 : 1.0);
+            // 2키기반 질주·트릴·쓸기는 2키기반 구간처럼 회복의 절반 (3.0.8)
+            Note en = p.Notes[e.Note];
+            bool half = en.Tier <= 2 || (o.TwoKeyRuns && (en.Tier <= 4 || en.Burst || en.Trill));
+            double need = en.Barrage ? o.BarrageReuseSec : o.RecoveryOf(L.Roles[e.Slot]) * (half ? 0.5 : 1.0);
             if (last.TryGetValue(e.Slot, out prev) && e.Time - prev < need - 1e-6)
             {
                 bad++;
@@ -808,6 +811,104 @@ static class Test
             Check(p.Notes.Take(first).All(x => x.Tier <= 2), name + ": 앞 구간은 2키기반");
             CheckRest(p, o4, name);
             Console.WriteLine("  4.30초 5연타: " + Motions(p, p.Notes[first - 2].Strike, 5));
+        }
+    }
+
+    // 3.0.8: 2키기반 질주 (PP67 "Gears of Fate 풀 2키기반 클리어" 키뷰어, 사용자 "2키기반 질주는 이 영상 보면 돼").
+    //  GEARS OF FATE 241 BPM: 32분 3음 = 오 중 → 오 검 → 왼 검, 32분 4음 = 오 중검 → 왼 중검 (4키),
+    //  2동타 + 32분 홑음 둘 = 오 약중 → 오 검 → 왼 검. 4키기반 설정은 예전 그대로 (한 손 약중검 6키·소약중검 8키·한 손 쓸기)
+    // GEARS처럼 16분 홑음(앞 음과 1/4박)은 일직선(180°): 그 타일 속도 ×4. 32분(1/8박)은 꺾인 각도 그대로
+    static TileData[] Straight16(double song, List<double> beats)
+    {
+        var tl = AtBeats(song, beats);
+        for (int i = 2; i < tl.Length; i++)
+            if (Math.Abs(beats[i - 1] - beats[i - 2] - 0.25) < 1e-6) tl[i].Bpm = song * 4;
+        return tl;
+    }
+
+    static void TwoKeyRunTests()
+    {
+        Console.WriteLine("\n[2키기반 질주 (PP67 GEARS OF FATE): 주손 중 → 검, 부손 검 (중검)]");
+        const double song = 241;
+        var o2 = Prod(false); var o4 = Prod(true);
+        // 1. 27.6초: 박마다 32분 3음(0 · 1/8 · 2/8) → 16분 홑음 둘(0.5 · 0.75)
+        {
+            var beats = new List<double> { 0 };
+            for (int b = 2; b < 8; b++) { beats.Add(b); beats.Add(b + 0.125); beats.Add(b + 0.25); beats.Add(b + 0.5); beats.Add(b + 0.75); }
+            beats.Add(10);
+            foreach (var o in new[] { o2, o4 })
+            {
+                bool two = o.TwoKeyRuns;
+                string name = "32분 3음 " + (two ? "2키기반" : "4키기반");
+                var p = Planner.Build(Straight16(song, beats), 1.0, false, L, o);
+                Validate(p, beats.Count, o, name);
+                var shown = new List<string>();
+                for (int b = 0; b < 6; b++)
+                {
+                    int a = 1 + b * 5;
+                    string g = string.Join(" ", Enumerable.Range(a, 3).Select(i => L.Label[p.Notes[i].Slot]));
+                    if (b < 2) shown.Add(g);
+                    if (two)
+                    {
+                        Check(g == "= P E", name + " 박 " + b + ": " + g + " (기대 = P E = 오 중 → 오 검 → 왼 검)");
+                        Check(Enumerable.Range(a, 3).All(i => p.Notes[i].Tier == 3), name + ": 3키");
+                    }
+                    else Check(g == "BS = P" || g == "1 2 E", name + " 박 " + b + ": 4키기반은 한 손 약중검 그대로: " + g);
+                }
+                Check(p.Strikes.All(s => !s.CapBroken), name + ": 손 속도 초과");
+                CheckRest(p, o, name);
+                Console.WriteLine("  " + name + ": " + string.Join(" | ", shown));
+            }
+        }
+        // 2. 87초: 32분 4음(0 · 1/8 · 2/8 · 3/8) → 16분 홑음 둘
+        {
+            var beats = new List<double> { 0 };
+            for (int b = 2; b < 8; b++) { for (int q = 0; q < 4; q++) beats.Add(b + q * 0.125); beats.Add(b + 0.5); beats.Add(b + 0.75); }
+            beats.Add(10);
+            var p = Planner.Build(Straight16(song, beats), 1.0, false, L, o2);
+            string name = "32분 4음 2키기반";
+            Validate(p, beats.Count, o2, name);
+            for (int b = 0; b < 6; b++)
+            {
+                int a = 1 + b * 6;
+                string g = string.Join(" ", Enumerable.Range(a, 4).Select(i => L.Label[p.Notes[i].Slot]));
+                Check(g == "= P 2 E", name + " 박 " + b + ": " + g + " (기대 = P 2 E = 오 중검 → 왼 중검)");
+            }
+            Check(p.Strikes.All(s => !s.CapBroken), name + ": 손 속도 초과");
+            CheckRest(p, o2, name);
+            Console.WriteLine("  " + name + ": " + string.Join(" ", Enumerable.Range(1, 6).Select(i => L.Label[p.Notes[i].Slot])));
+        }
+        // 3. 86초: 박 직전 2동타(0.75 · 0.75+1/24) → 32분 홑음(0.875) → 박(1.0) → 16분 홑음 둘
+        {
+            var beats = new List<double> { 0 };
+            for (int b = 2; b < 8; b++) { beats.Add(b + 0.75); beats.Add(b + 0.75 + 1.0 / 24); beats.Add(b + 0.875); beats.Add(b + 1); beats.Add(b + 1.25); beats.Add(b + 1.5); }
+            beats.Add(11);
+            foreach (var o in new[] { o2, o4 })
+            {
+                bool two = o.TwoKeyRuns;
+                string name = "동타 + 32분 둘 " + (two ? "2키기반" : "4키기반");
+                var p = Planner.Build(Straight16(song, beats), 1.0, false, L, o);
+                Validate(p, beats.Count, o, name);
+                var shown = new List<string>();
+                for (int b = 0; b < 6; b++)
+                {
+                    int a = 1 + b * 6;
+                    string ch = string.Join(" ", new[] { a, a + 1 }.Select(i => L.Label[p.Notes[i].Slot]).OrderBy(x => x));
+                    string g = "[" + ch + "] " + L.Label[p.Notes[a + 2].Slot] + " " + L.Label[p.Notes[a + 3].Slot];
+                    if (b < 2) shown.Add(g);
+                    var rs = new[] { L.Roles[p.Notes[a].Slot], L.Roles[p.Notes[a + 1].Slot] }.OrderBy(r => r).ToArray();
+                    bool sameHand = L.Hand[p.Notes[a].Slot] == L.Hand[p.Notes[a + 2].Slot] && L.Hand[p.Notes[a + 1].Slot] == L.Hand[p.Notes[a + 2].Slot];
+                    if (two)
+                        Check(rs[0] == Role.Middle && rs[1] == Role.Ring && L.Roles[p.Notes[a + 2].Slot] == Role.Index && sameHand
+                            && L.Roles[p.Notes[a + 3].Slot] == Role.Index && L.Hand[p.Notes[a + 3].Slot] != L.Hand[p.Notes[a + 2].Slot],
+                            name + " " + b + ": " + g + " (기대 약중 동타 → 같은 손 검 → 반대 손 검)");
+                    else
+                        Check(L.Hand[p.Notes[a + 3].Slot] == L.Hand[p.Notes[a + 2].Slot] && sameHand, name + " " + b + ": 4키기반은 한 손 쓸기 그대로: " + g);
+                }
+                Check(p.Strikes.All(s => !s.CapBroken), name + ": 손 속도 초과");
+                CheckRest(p, o, name);
+                Console.WriteLine("  " + name + ": " + string.Join(" | ", shown));
+            }
         }
     }
 
@@ -981,7 +1082,7 @@ static class Test
     //  손가락 우선순위 검 > 중 > 약 > 소 > 엄지 > 손날 · 엄지·손날은 손가락과 함께만 · 와이퍼 떼기 · 16키 쓸기
     static FingerOptions Prod(bool fourBase)
     {
-        return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200, TapSec = 0.090 };
+        return new FingerOptions { Style = RollStyle.OutIn, LeftBpm = 1200, RightBpm = 1200, FingerRatio = 2.43, FourKeyBpm = fourBase ? 800 : 1200, TapSec = 0.090, TwoKeyRuns = !fourBase };
     }
 
     // 3.0.4: 4키 구간 사이에 낀 조금 느린 구간 (GEARS OF FATE 69~73초·179~183초: 홑음 → 20.7ms 좁은 짝, 동작 간격 124.5ms = 482 BPM)
@@ -1375,13 +1476,49 @@ static class Test
             var tl = new List<TileData> { Tap(-0.3) };
             for (int k = 0; k < 6; k++) { tl.Add(Tap(k * 0.3)); tl.Add(Tap(k * 0.3 + 0.004)); }
             var ch = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Check(ch.Notes.Count == 12, "2동타 6개 = 음 12개: " + ch.Notes.Count);
             for (int k = 0; k < 6; k++)
             {
-                int a = 1 + 2 * k, b = a + 1;
+                // 첫 타일(-0.3)은 시작 타일이라 음이 아니다: 짝 = 음 2k, 2k+1 (3.0.7까지 한 칸 밀려 있었음)
+                int a = 2 * k, b = a + 1;
                 int inner = L.Roles[ch.Notes[a].Slot] == Role.Index ? a : b, outer = inner == a ? b : a;
                 Check(holdOf(ch, inner) > holdOf(ch, outer) + 0.005, "2동타는 안쪽(검지) 레인이 길어야 함: 검 " + (holdOf(ch, inner) * 1000).ToString("F0") + " 중 " + (holdOf(ch, outer) * 1000).ToString("F0"));
+                // 3.0.8: 동타는 안 → 밖 (먼저 오는 음이 검지)
+                Check(inner == a, "2동타는 검지 → 중지 순서: " + L.Label[ch.Notes[a].Slot] + " → " + L.Label[ch.Notes[b].Slot]);
             }
-            Console.WriteLine(string.Format("  누름: 느린 검지 {0:F0}ms · 1150 BPM 2키 {1:F0}ms · 2동타 검 {2:F0}ms / 중 {3:F0}ms", hs * 1000, hf * 1000, holdOf(ch, 1) * 1000, holdOf(ch, 2) * 1000));
+            Console.WriteLine(string.Format("  누름: 느린 검지 {0:F0}ms · 1150 BPM 2키 {1:F0}ms · 2동타 {2} {3:F0}ms → {4} {5:F0}ms", hs * 1000, hf * 1000,
+                L.Label[ch.Notes[0].Slot], holdOf(ch, 0) * 1000, L.Label[ch.Notes[1].Slot], holdOf(ch, 1) * 1000));
+        }
+
+        // 3.0.8: 3·4동타도 안 → 밖 (검 → 중 → 약 → 소), 레인은 안쪽이 가장 길고 바깥으로 갈수록 짧게
+        //  (사용자 "3,4동타도 검->중->약->소 순으로 눌리게 레인길이 안이 길고 밖에 짧도록 동타만")
+        {
+            var o = Prod(false);
+            Func<Plan, int, double> holdOf = (pl, i) => { double d = 0, u = 0; foreach (var e in pl.Events) if (e.Note == i) { if (e.Down) d = e.Time; else u = e.Time; } return u - d; };
+            foreach (int m in new[] { 3, 4 })
+            {
+                var tl = new List<TileData> { Tap(-0.4) };
+                for (int k = 0; k < 4; k++) for (int q = 0; q < m; q++) tl.Add(Tap(k * 0.4 + q * 0.004));
+                var pl = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+                Check(pl.Notes.Count == 4 * m, m + "동타 음 수: " + pl.Notes.Count);
+                var shown = new List<string>();
+                for (int k = 0; k < 4; k++)
+                {
+                    int a = k * m;
+                    var ranks = Enumerable.Range(a, m).Select(i => Layout.SpatialRank(L.Roles[pl.Notes[i].Slot])).ToList();
+                    bool oneHand = Enumerable.Range(a, m).All(i => L.Hand[pl.Notes[i].Slot] == L.Hand[pl.Notes[a].Slot]);
+                    Check(oneHand, m + "동타는 한 손");
+                    for (int q = 1; q < m; q++)
+                    {
+                        Check(ranks[q] > ranks[q - 1], m + "동타는 안 → 밖 순서: " + string.Join(" ", Enumerable.Range(a, m).Select(i => L.Label[pl.Notes[i].Slot])));
+                        Check(holdOf(pl, a + q) < holdOf(pl, a + q - 1) - 0.003, m + "동타 레인은 안쪽이 길고 바깥이 짧게: "
+                            + string.Join(" ", Enumerable.Range(a, m).Select(i => L.Label[pl.Notes[i].Slot] + " " + (holdOf(pl, i) * 1000).ToString("F0"))));
+                    }
+                    Check(L.Roles[pl.Notes[a].Slot] == Role.Index, m + "동타 첫 음은 검지: " + L.Label[pl.Notes[a].Slot]);
+                    if (k == 0) shown.AddRange(Enumerable.Range(a, m).Select(i => L.Label[pl.Notes[i].Slot] + " " + (holdOf(pl, i) * 1000).ToString("F0") + "ms"));
+                }
+                Console.WriteLine("  " + m + "동타: " + string.Join(" → ", shown));
+            }
         }
 
         // 3.0.2: 4키기반 설정은 질주가 이어지면 600 BPM까지 4키 유지 (GEARS OF FATE 61~66초), 2키기반 설정은 유지 없음
@@ -1602,6 +1739,7 @@ static class Test
         FillTests();
         JipperTests();
         BarrageTests();
+        TwoKeyRunTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

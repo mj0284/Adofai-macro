@@ -277,6 +277,10 @@ namespace TabeopMacro.Core
                 List<int> keys = Choose(members, usable, layout, o, T, lastDown, notes);
                 int m = keys.Count;
                 s.Rounds = (members.Count + m - 1) / m;
+                // 동타는 안 → 밖 (검지 → 중지 → 약지 → 소지) 순서로 누른다 (3.0.8, 사용자 "중->검이던 순서를 검->중 순서로").
+                //  손가락은 그대로, 먼저 오는 음에 안쪽 키. 동타+1키 롤·비트 짝·폭타·질주·트릴은 손 동작이 밖안이라 그대로
+                if (s.Rounds == 1 && m == members.Count && InnerFirstChord(s, members, notes))
+                    keys.Sort((a, b) => Layout.SpatialRank(layout.Roles[a]).CompareTo(Layout.SpatialRank(layout.Roles[b])));
 
                 for (int j = 0; j < members.Count; j++)
                 {
@@ -299,6 +303,20 @@ namespace TabeopMacro.Core
                 s.Chord = chord;
                 Label(s, notes, o);
             }
+        }
+
+        // 안 → 밖으로 누를 동타: 한 타격의 음이 모두 같은 동타이고, 롤·짝·폭타·질주·트릴·홀드가 아님
+        internal static bool InnerFirstChord(Strike s, List<int> members, List<Note> notes)
+        {
+            if (members.Count < 2 || s.Group >= 0 || s.RollTail) return false;
+            int chord = notes[members[0]].Chord;
+            if (chord < 0) return false;
+            foreach (int idx in members)
+            {
+                Note x = notes[idx];
+                if (x.Chord != chord || x.RollId >= 0 || x.Group >= 0 || x.IsHold || x.Barrage || x.Burst || x.Trill) return false;
+            }
+            return true;
         }
 
         static List<int> Usable(List<int> slots, double T, double[] lastDown, double[] heldUntil)

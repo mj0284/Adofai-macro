@@ -167,6 +167,7 @@ namespace TabeopMacro
                 FourKeyKeepBpm = Base == 1 ? FourKeyFromBpm * 0.75f : 0,   // 4키기반은 질주가 이어지면 600까지 4키 유지 (3.0.2)
                 FourKeyFillBpm = Base == 1 ? FourKeyFillFromBpm : 0,       // 4키기반은 4키 사이에 낀 구간을 450까지 4키로 (3.0.4)
                 FourKeyBase = false,
+                TwoKeyRuns = Base != 1,   // 2키기반 질주 (3.0.8, PP67 영상)
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,
                 ChordSpanSec = 0.035,
