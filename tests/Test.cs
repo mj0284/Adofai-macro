@@ -241,12 +241,21 @@ static class Test
             var p = Planner.Build(tl.ToArray(), 1.0, false, L, oc);
             Validate(p, m * cnt, oc, "chord" + m + "_" + c.Item2);
             var hands = p.Strikes.Select(s => s.Hand).ToList();
-            Check(Enumerable.Range(1, hands.Count - 1).All(i => hands[i] != hands[i - 1]), c.Item3 + ": 손이 번갈아야 함");
+            // 3.0.11 사용자 "동타 여러개 처리하는 타법 중약+검엄의 누르는 순서는 오른손 중약 검엄 왼손 중약 검엄": 매우 빠른 2동타 줄은 손마다 두 동타씩
+            if (m == 2 && c.Item2 < 0.1)
+                Check(Enumerable.Range(0, hands.Count).All(i => hands[i] == ((i / 2) % 2 == 0 ? 1 : 0)), c.Item3 + ": 오 오 왼 왼 차례여야 함 " + string.Join("", hands.Select(h => h == 1 ? "오" : "왼")));
+            else Check(Enumerable.Range(1, hands.Count - 1).All(i => hands[i] != hands[i - 1]), c.Item3 + ": 손이 번갈아야 함");
             var roles = p.Strikes.Select(s => string.Join("", s.Notes.Select(i => L.Roles[p.Notes[i].Slot]).OrderBy(r => r).Select(r => "IMRPTt"[(int)r]))).ToList();
             if (m == 4) Check(roles.All(r => r == "IMRP"), c.Item3 + ": 한 손 검지·중지·약지·소지여야 함 " + string.Join(",", roles.Distinct()));
             if (m == 2 && c.Item2 >= 0.1) Check(roles.All(r => r == "IM"), c.Item3 + ": 검지+중지여야 함 " + string.Join(",", roles.Distinct()));
             // 사용자 규칙 3.0 손가락 우선순위: 같은 손이 회복 전에 다시 동타면 중지+검지 / 소지+약지를 번갈아
-            if (m == 2 && c.Item2 < 0.1) Check(roles.Skip(2).All(r => r == "MR" || r == "IT"), c.Item3 + ": 중지+약지 / 검지+엄지여야 함 " + string.Join(",", roles.Distinct()));
+            if (m == 2 && c.Item2 < 0.1)
+            {
+                Check(Enumerable.Range(0, roles.Count).All(i => roles[i] == (i % 2 == 0 ? "MR" : "IT")), c.Item3 + ": 중약 → 검엄 차례여야 함 " + string.Join(",", roles));
+                // 안쪽 먼저: 중 → 약, 검 → 엄
+                var first = p.Strikes.Select(s => L.Roles[p.Notes[s.Notes.OrderBy(i => p.Notes[i].Press).ThenBy(i => i).First()].Slot]).ToList();
+                Check(Enumerable.Range(0, first.Count).All(i => first[i] == (i % 2 == 0 ? Role.Middle : Role.Index)), c.Item3 + ": 중약은 중지부터, 검엄은 검지부터 " + string.Join(",", first));
+            }
             Console.WriteLine("  " + c.Item3 + ": " + Motions(p, 0, 6) + "   (" + p.Notes[m * 3].Label + ")");
         }
 
@@ -1497,6 +1506,36 @@ static class Test
             var bad3 = p3.Notes.Where(n => n.Tier <= 2 && n.Chord >= 0 && L.Hand[n.Slot] != 1).Select(n => n.Beat.ToString("F0")).Distinct().ToList();
             Check(bad3.Count == 0, "4분 동타(400 BPM)도 정박이면 오른손" + tag + ": 왼손 박 " + string.Join(",", bad3));
             if (!fourBase) Console.WriteLine("  정박 오른손: 홑음 " + Motions(p1, 3, 9) + " / 16분 동타 " + Motions(p2, 0, 6));
+        }
+
+        // 3.0.11 사용자 "동타 여러개 처리하는 타법 중약+검엄의 누르는 순서는 오른손 중약 검엄 왼손 중약 검엄 이 순서야":
+        //  빠른 2동타 줄은 손마다 두 동타씩 오 중약 → 오 검엄 → 왼 중약 → 왼 검엄, 동타 안은 안쪽 먼저 (중 → 약, 검 → 엄).
+        //  16분 칸 줄은 예전처럼 박 칸 짝(오 0.75·박, 왼 0.25·반박)인데 동타 안 차례만 안쪽 먼저
+        {
+            var o = Prod(true);
+            Func<Plan, Strike, Role> firstRole = (pl, s) => L.Roles[pl.Notes[s.Notes.OrderBy(i => pl.Notes[i].Press).ThenBy(i => i).First()].Slot];
+            Func<Plan, Strike, string> rolesOf = (pl, s) => string.Join("", s.Notes.Select(i => L.Roles[pl.Notes[i].Slot]).OrderBy(r => r).Select(r => "IMRPTt"[(int)r]));
+            // 8분 2동타 줄, 곡 500 BPM (60ms)
+            var b8 = new List<double> { 0 };
+            for (int k = 0; k < 12; k++) { b8.Add(1 + k * 0.5); b8.Add(1 + k * 0.5 + 0.004); }
+            var p8 = Planner.Build(AtBeats(500, b8), 1.0, false, L, o);
+            Validate(p8, b8.Count, o, "pairs8");
+            var cs = p8.Strikes.Where(s => s.Notes.Count == 2).ToList();
+            bool okH = cs.Count == 12 && Enumerable.Range(0, cs.Count).All(i => cs[i].Hand == ((i / 2) % 2 == 0 ? 1 : 0));
+            bool okS = cs.Count == 12 && Enumerable.Range(0, cs.Count).All(i => rolesOf(p8, cs[i]) == (i % 2 == 0 ? "MR" : "IT") && firstRole(p8, cs[i]) == (i % 2 == 0 ? Role.Middle : Role.Index));
+            Check(okH, "빠른 2동타 줄(8분 60ms)은 오 오 왼 왼: " + Motions(p8, 1, 8));
+            Check(okS, "빠른 2동타 줄은 중약(중지부터) → 검엄(검지부터): " + Motions(p8, 1, 8));
+            // 16분 2동타 줄, 곡 260 BPM (58ms): 박 칸 짝 그대로, 동타 안은 안쪽 먼저
+            var b16 = new List<double>();
+            for (int k = 0; k < 16; k++) { b16.Add(k * 0.25); b16.Add(k * 0.25 + 0.004); }
+            var p16 = Planner.Build(AtBeats(260, b16), 1.0, false, L, o);
+            Validate(p16, b16.Count, o, "pairs16");
+            var c16 = p16.Strikes.Where(s => s.Notes.Count == 2 && p16.Notes[s.Notes[0]].Beat >= 0.7).ToList();
+            bool win = c16.All(s => Fingering.BeatWindowHand(p16.Notes[s.Notes[0]].Beat, 1) == s.Hand);
+            bool inner = c16.All(s => { string r = rolesOf(p16, s); Role f = firstRole(p16, s); return (r == "MR" && f == Role.Middle) || (r == "IT" && f == Role.Index) || (r == "IM" && f == Role.Index); });
+            Check(win, "16분 2동타 줄은 박 칸 짝 (오 0.75·박, 왼 0.25·반박): " + Motions(p16, 0, 8));
+            Check(inner, "16분 2동타 짝도 동타 안은 안쪽 먼저 (중 → 약, 검 → 엄): " + Motions(p16, 0, 8));
+            Console.WriteLine("  동타 여러개: 8분 " + Motions(p8, 1, 8) + " / 16분 " + Motions(p16, 3, 8));
         }
 
         // 3.0.5: 누름 시간(레인)은 지퍼 GEARS OF FATE 키뷰어처럼 빠르기와 거의 상관없이 길게 (검지 83ms), 4키기반은 조금 더 길게

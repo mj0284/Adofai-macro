@@ -1082,12 +1082,15 @@ namespace TabeopMacro.Core
             int pendingTailUnit = -1, pendingTailHand = -1;
             string pendingTailName = null;
             int[] sweepEnd = SweepRuns(notes, units, a, b, o);
+            int[] pairRun = FastChordPairs(notes, units, a, b, roll, layout, o);
+            int pairPhase = 0;
             for (int k = a; k <= b; k++)
             {
                 Unit unit = units[k];
                 int m = unit.Count;
                 double t = unit.Time;
                 chordRoll = false;
+                bool pairShape = false;
                 // 밖안 쓸기 묶음 (3.0.5, 지퍼 GEARS OF FATE 86~88초 "오 소약 동타 → 중 → 검"): 앞뒤보다 촘촘하게 몰린 3~4동작(손가락 3~4개)은
                 // 한 손이 바깥 → 안쪽으로 한 번에 쓸어 친다. 손은 첫 동작의 박 안 위치 (박 직전·박 = 오른손, 0.25·반박 = 왼손)
                 if (sweepEnd[k - a] > k && pendingTailUnit != k)
@@ -1249,7 +1252,36 @@ namespace TabeopMacro.Core
                     double g3 = double.PositiveInfinity;
                     if (k > a && units[k - 1].Count == 3) g3 = Math.Min(g3, t - units[k - 1].Time);
                     if (k < b && units[k + 1].Count == 3) g3 = Math.Min(g3, units[k + 1].Time - t);
-                    if (m == 3 && 2 * g3 < 0.5 * o.RecoveryOf(Role.Ring))
+                    // 빠른 2동타 줄 = 손마다 두 동타씩 (3.0.11, 사용자 "동타 여러개 처리하는 타법 중약+검엄의 누르는 순서는
+                    //  오른손 중약 검엄 왼손 중약 검엄"): 오 중약 → 오 검엄 → 왼 중약 → 왼 검엄을 되풀이. 예전엔 동타마다 손을 번갈아
+                    //  손마다 중약 ↔ 검엄 (왼 검중 → 오 검중 → 왼 중약 → 오 중약 …). 같은 손 두 번째 동타는 롤 한 번 (chordRoll)
+                    List<int> pairSlots = null;
+                    if (m == 2 && pairRun[k - a] >= 0 && pendingTailUnit != k)
+                    {
+                        int pr = pairRun[k - a];
+                        if (pr == 0) pairPhase = t - handAt[main] >= o.HandSecOf(main) - 1e-9 || layout.Inner[1 - main].Count == 0 ? 0 : 2;
+                        int idx = pr + pairPhase;
+                        int ph = (idx / 2) % 2 == 0 ? main : 1 - main;
+                        Role[] rs = idx % 2 == 0 ? new[] { Role.Middle, Role.Ring } : new[] { Role.Index, Role.Thumb1 };
+                        int s0 = layout.SlotOf[ph, (int)rs[0]], s1 = layout.SlotOf[ph, (int)rs[1]];
+                        if (s0 >= 0 && s1 >= 0)
+                        {
+                            hand = ph;
+                            pairSlots = new List<int> { s0, s1 };   // 안쪽 먼저 (중 → 약, 검 → 엄)
+                            pairShape = true;
+                        }
+                    }
+                    if (pairShape)
+                    {
+                        chain3 = -1;
+                        slots = pairSlots;
+                        nm = ShapeName(layout, slots);
+                        handChordAt[hand] = t;
+                        shapeTurn[hand] = 0;
+                        shape = "동타 여러개 · " + nm;
+                        chordRoll = prevK >= 0 && prevHand == hand && units[prevK].Count == 2 && pairRun[prevK - a] >= 0 && t - units[prevK].Time < o.FingerSec;
+                    }
+                    else if (m == 3 && 2 * g3 < 0.5 * o.RecoveryOf(Role.Ring))
                     {
                         chain3 = prevK >= 0 && units[prevK].Count == 3 && t - units[prevK].Time < ChordAlternateSec ? chain3 + 1 : 0;
                         double db = k < b && units[k + 1].Count == 3 ? notes[units[k + 1].Start].Beat - notes[unit.Start].Beat
@@ -1279,7 +1311,7 @@ namespace TabeopMacro.Core
                     isHead = true;
                     // 바로 뒤 홑음이 이 손 꼬리(롤)면 동타는 롤 머리 모양 (2동타 약중 → 검, 3동타 소약중 → 검).
                     // 이어지는 동타 모양(중검)을 그대로 쓰면 꼬리 검지와 겹친다 (3.0.2, GEARS OF FATE 65.48초)
-                    if (chain3 < 0 && m <= 3)
+                    if (chain3 < 0 && m <= 3 && !pairShape)
                     {
                         int tm = k < b && sweepEnd[k + 1 - a] >= 0 ? 0 : TailSize(notes, units, k, b, aligned, curA, shift, pos, hand, cyc, roll, layout, o, winPair);
                         List<int> hp, tp;
@@ -1468,6 +1500,38 @@ namespace TabeopMacro.Core
         }
 
         // 앞이나 뒤 동작도 0.4초 안의 동타면 동타가 이어지는 곳
+        // 빠른 2동타 줄 (3.0.11): 2동타가 같은 간격(±10%)으로 3개 넘게 이어지고, 동타마다 손을 번갈아도 같은 손이 중지 회복 전에
+        //  돌아오는(2 × 간격 < 중지 회복) 줄. 손마다 두 동타씩이면 한 손가락이 4동타마다 돌아온다 (동타마다 번갈면 중지가 2동타마다
+        //  돌아와 더 빡빡하다). 4 × 간격이 약지 회복의 절반도 안 되는 사람 손 밖 빠르기만 뺀다 (같은 손 두 번째 동타는 롤이라 손속 제한 없음). 동타+1키 롤 머리는 빼고, 16분 칸 줄은 박 칸 짝(지퍼 2+2, 3.0.6)이 이미
+        //  오 0.75·박 → 왼 0.25·반박으로 친다. 값 = 줄 안 차례 (아니면 -1)
+        static int[] FastChordPairs(List<Note> notes, List<Unit> units, int a, int b, bool[] roll, Layout layout, FingerOptions o)
+        {
+            var r = new int[b - a + 1];
+            for (int i = 0; i < r.Length; i++) r[i] = -1;
+            double ring = o.RecoveryOf(Role.Ring);
+            for (int k = a; k <= b;)
+            {
+                int e = k;
+                if (units[k].Count == 2 && !roll[k] && !ChordHead(units, k, b, o))
+                {
+                    double g = double.NaN;
+                    while (e + 1 <= b && units[e + 1].Count == 2 && !roll[e + 1] && !ChordHead(units, e + 1, b, o))
+                    {
+                        double ng = units[e + 1].Time - units[e].Time;
+                        if (4 * ng < 0.5 * ring - 1e-9 || 2 * ng >= o.RecoveryOf(Role.Middle) - 1e-9) break;
+                        if (!double.IsNaN(g) && Math.Abs(ng / g - 1) > 0.1) break;
+                        if (Patterns.Snap(notes[units[e + 1].Start].Beat - notes[units[e].Start].Beat) == 16) break;   // 16분 칸은 박 칸 짝
+                        g = ng;
+                        e++;
+                    }
+                }
+                if (e - k + 1 >= 3)
+                    for (int q = k; q <= e; q++) r[q - a] = q - k;
+                k = e + 1;
+            }
+            return r;
+        }
+
         static bool ChordChain(List<Unit> units, int k, int a, int b)
         {
             if (k > a && units[k - 1].Count >= 2 && units[k].Time - units[k - 1].Time < ChordAlternateSec) return true;

@@ -305,18 +305,35 @@ namespace TabeopMacro.Core
             }
         }
 
-        // 안 → 밖으로 누를 동타: 한 타격의 음이 모두 같은 동타이고, 롤·짝·폭타·질주·트릴·홀드가 아님
+        // 안 → 밖으로 누를 동타: 한 타격의 음이 모두 같은 동타이고, 롤·짝·폭타·질주·트릴·홀드가 아님.
+        //  3.0.11: 2동타 → 2동타 한 손 롤(16분 2+2, 빠른 2동타 줄)은 동타라 안 → 밖 (사용자 "오른손 중약 검엄 왼손 중약 검엄": 중 → 약, 검 → 엄).
+        //  동타+1키 롤(약중 → 검)·3동타 줄(소약중 → 검엄엄)·비트 짝은 그대로 밖안
         internal static bool InnerFirstChord(Strike s, List<int> members, List<Note> notes)
         {
-            if (members.Count < 2 || s.Group >= 0 || s.RollTail) return false;
+            if (members.Count < 2 || s.Group >= 0) return false;
+            bool pairRoll = members.Count == 2 && ChordPairRoll(members, notes);
+            if (s.RollTail && !pairRoll) return false;
             int chord = notes[members[0]].Chord;
             if (chord < 0) return false;
             foreach (int idx in members)
             {
                 Note x = notes[idx];
-                if (x.Chord != chord || x.RollId >= 0 || x.Group >= 0 || x.IsHold || x.Barrage || x.Burst || x.Trill) return false;
+                if (x.Chord != chord || (x.RollId >= 0 && !pairRoll) || x.Group >= 0 || x.IsHold || x.Barrage || x.Burst || x.Trill) return false;
             }
             return true;
+        }
+
+        // 이 2동타가 2동타 → 2동타 한 손 롤의 머리나 꼬리인지 (같은 RollId 머리 2음 + 꼬리 2음)
+        static bool ChordPairRoll(List<int> members, List<Note> notes)
+        {
+            int rid = notes[members[0]].RollId;
+            if (rid < 0) return false;
+            int lo = int.MaxValue, hi = int.MinValue;
+            foreach (int idx in members) { if (notes[idx].RollId != rid) return false; lo = Math.Min(lo, idx); hi = Math.Max(hi, idx); }
+            int head = 0, tail = 0;
+            for (int i = Math.Max(0, lo - 6); i <= Math.Min(notes.Count - 1, hi + 6); i++)
+                if (notes[i].RollId == rid) { if (notes[i].RollTail) tail++; else head++; }
+            return head == 2 && tail == 2;
         }
 
         static List<int> Usable(List<int> slots, double T, double[] lastDown, double[] heldUntil)
