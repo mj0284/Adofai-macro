@@ -1466,6 +1466,39 @@ static class Test
             Console.WriteLine("  2키기반 동타 박 손: " + Motions(p, 0, 8));
         }
 
+        // 3.0.10 사용자 "2키기반 모드에서 왼손 주손으로 쓰는거 고치고 ... 오른손 동타로 시작해서 엇박이 이어지는 왼손 동타는 놔두고 정박인데도 왼손을 쓰는거만 고쳐":
+        //  2키 구간 정박(박의 정수 자리) 홑음·2~4동타는 오른손. 엇박 왼손 동타는 그대로
+        foreach (bool fourBase in new[] { false, true })
+        {
+            var o = Prod(fourBase);
+            string tag = fourBase ? " (4키기반 설정)" : " (2키기반)";
+            const double song = 180;   // 16분 83ms = 720 BPM: 두 설정 모두 2키
+            // (1) 홑음: 정박 · 반박 · 박 직전 16분 (BIKE 모양: 오른손이 0.75를 쳐서 정박이 왼손으로 가던 곳)
+            var b1 = new List<double>();
+            for (int k = 0; k < 12; k++) { b1.Add(k); b1.Add(k + 0.5); b1.Add(k + 0.75); }
+            var p1 = Planner.Build(AtBeats(song, b1), 1.0, false, L, o);
+            Validate(p1, b1.Count, o, "onbeat1" + tag);
+            var badS = p1.Notes.Where(n => n.Tier <= 2 && Math.Abs(n.Beat - Math.Round(n.Beat)) < 0.01 && n.Beat >= 1 && L.Hand[n.Slot] != 1).Select(n => n.Beat.ToString("F2")).ToList();
+            Check(badS.Count == 0, "2키 정박 홑음은 오른손" + tag + ": 왼손 박 " + string.Join(",", badS));
+            // (2) 16분으로 이어지는 2동타 줄 (BIKE 81~82박: 반박 왼 → 0.75 오 → 정박이 왼손이던 곳)
+            var b2 = new List<double> { 0, 0.01 };   // 1번 타일 = 0박
+            for (int k = 0; k < 8; k++) foreach (double x in new[] { k + 0.5, k + 0.75, k + 1.0 }) { b2.Add(x); b2.Add(x + 0.01); }
+            var p2 = Planner.Build(AtBeats(song, b2), 1.0, false, L, o);
+            Validate(p2, b2.Count, o, "onbeat2" + tag);
+            var badC = p2.Notes.Where(n => n.Tier <= 2 && n.Chord >= 0 && Math.Abs(n.Beat - Math.Round(n.Beat)) < 0.02 && L.Hand[n.Slot] != 1).Select(n => n.Beat.ToString("F2")).Distinct().ToList();
+            Check(badC.Count == 0, "2키 정박 동타는 오른손" + tag + ": 왼손 박 " + string.Join(",", badC));
+            var offL = p2.Notes.Where(n => n.Chord >= 0 && Math.Abs(n.Beat - Math.Floor(n.Beat) - 0.5) < 0.02).Count(n => L.Hand[n.Slot] == 0);
+            Check(offL > 0, "반박 동타는 왼손 그대로" + tag);
+            // (3) 4분마다 동타 (예전: 0.4초 안 동타끼리 손을 번갈아 홀수 박이 왼손)
+            var b3 = new List<double>();
+            for (int k = 0; k < 10; k++) { b3.Add(k); b3.Add(k + 0.01); }
+            var p3 = Planner.Build(AtBeats(400, b3), 1.0, false, L, o);
+            Validate(p3, b3.Count, o, "onbeat3" + tag);
+            var bad3 = p3.Notes.Where(n => n.Tier <= 2 && n.Chord >= 0 && L.Hand[n.Slot] != 1).Select(n => n.Beat.ToString("F0")).Distinct().ToList();
+            Check(bad3.Count == 0, "4분 동타(400 BPM)도 정박이면 오른손" + tag + ": 왼손 박 " + string.Join(",", bad3));
+            if (!fourBase) Console.WriteLine("  정박 오른손: 홑음 " + Motions(p1, 3, 9) + " / 16분 동타 " + Motions(p2, 0, 6));
+        }
+
         // 3.0.5: 누름 시간(레인)은 지퍼 GEARS OF FATE 키뷰어처럼 빠르기와 거의 상관없이 길게 (검지 83ms), 4키기반은 조금 더 길게
         //  (3.0.2의 "빨라질수록 짧게"는 사용자가 "레인이 너무 짧다"고 해서 바꿈) / 2동타는 안쪽(검지) 레인을 길게
         {
@@ -1474,12 +1507,28 @@ static class Test
             var slow = Planner.Build(Stream(300, 9), 1.0, false, L, o);
             var fast = Planner.Build(Stream(1150, 41), 1.0, false, L, o);
             double hs = holdOf(slow, 4), hf = holdOf(fast, 20);
-            Check(Math.Abs(hs - 0.92 * 0.090) < 1e-6, "느린 곳 검지 누름 시간 83ms가 아님: " + (hs * 1000).ToString("F1"));
+            // 3.0.10: 2키기반 누름은 손가락 누름 × 0.92 (사용자 "전반적으로 소폭 줄이고"), 400 BPM보다 빠르면 √(간격/150ms)배로 더 줄인다
+            Check(Math.Abs(hs - 0.92 * 0.92 * 0.090) < 1e-6, "느린 곳 검지 누름 시간 76ms가 아님: " + (hs * 1000).ToString("F1"));
             // 3.0.9: 빠른 2키는 PP67(2키기반 고수)처럼 짧게 (사용자 "2키기반일 때 키 누르는 시간이 너무 길다"). 예전 지퍼 기준(더 길게)은 뺌
-            Check(hf >= 0.040 && hf <= 0.060 && hf < hs, "빠른 2키(1150 BPM, 간격 52ms) 검지 누름은 PP67처럼 50ms쯤: " + (hf * 1000).ToString("F1") + "ms");
+            Check(hf >= 0.040 && hf <= 0.050 && hf < hs, "빠른 2키(1150 BPM, 간격 52ms) 검지 누름 45ms쯤: " + (hf * 1000).ToString("F1") + "ms");
             var mid = Planner.Build(Stream(720, 31), 1.0, false, L, o);
             double hm = holdOf(mid, 15);
-            Check(hm > hf && hm >= 0.060 && hm <= 0.075, "2키 720 BPM(간격 83ms) 검지 누름은 PP67처럼 67ms쯤: " + (hm * 1000).ToString("F1") + "ms");
+            Check(hm > hf && hm >= 0.052 && hm <= 0.062, "2키 720 BPM(간격 83ms) 검지 누름 57ms쯤: " + (hm * 1000).ToString("F1") + "ms");
+            // 3.0.10 사용자 "손속이 빨라지면 그에 따라 키 누르는 시간도 조금씩 줄어들게": 빨라질수록 검지 누름이 줄기만 한다 (예전엔 400~480 BPM이 99ms로 튀었다)
+            {
+                double prev = double.PositiveInfinity; var seq = new List<string>(); bool down = true;
+                foreach (double bpm in new[] { 200.0, 300, 400, 420, 480, 600, 720, 900, 1100, 1190 })
+                {
+                    var pl = Planner.Build(Stream(bpm, 31), 1.0, false, L, o);
+                    var ix = Enumerable.Range(10, 12).Where(i => pl.Notes[i].Tier <= 2 && L.Roles[pl.Notes[i].Slot] == Role.Index).ToList();
+                    if (ix.Count == 0) { down = false; seq.Add(bpm + ":?"); continue; }
+                    double h = ix.Average(i => holdOf(pl, i));
+                    down &= h <= prev + 1e-6;
+                    prev = h; seq.Add(bpm + ":" + (h * 1000).ToString("F0"));
+                }
+                Check(down, "2키 누름이 빨라질수록 줄어야 함: " + string.Join(" ", seq));
+                Console.WriteLine("  2키 검지 누름: " + string.Join(" ", seq));
+            }
             // 4키기반 설정도 2키 타법(800 BPM 아래)이면 같은 짧은 누름
             var mid4 = Planner.Build(Stream(720, 31), 1.0, false, L, Prod(true));
             var two4 = Enumerable.Range(8, 16).Where(i => mid4.Notes[i].Tier <= 2 && L.Roles[mid4.Notes[i].Slot] == Role.Index).ToList();

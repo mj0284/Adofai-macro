@@ -189,18 +189,20 @@ namespace TabeopMacro.Core
         //  4키기반 음: × 1.1 (지퍼 4키 구간 중앙값 100~117ms, 매크로 110ms. 중지·약지가 많아 2키보다 레인이 길다).
         //  3.0.2의 "빨라질수록 짧게"(최소 40%)는 사용자가 "레인이 너무 짧다"고 해서 지퍼 기준으로 바꿈.
         //  같은 키를 다시 누르기 전에는 뗀다 (Planner.BuildEvents).
-        //  3.0.9 2키·3키 (사용자 "2키기반일 때(4키기반 설정의 2키 타법도) 키 누르는 시간이 너무 길다", PP67 Gears of Fate 2키기반 키뷰어):
-        //   PP67 검지 홑음 레인 중앙값 = 앞뒤 간격 50ms 안 50ms · 83ms 안 67ms · 150ms 안 100ms (지퍼 2키는 100~117ms로 길었다).
-        //   → 400 BPM보다 빠르면 간격 × 0.8 (손가락 누름 배수 비율만큼), 아래는 그 손가락 누름의 0.6배, 위는 예전 값(× 1.2)
-        public double HoldRefGap = 0.150, HoldTwoKeyFastFactor = 1.2, HoldFourKeyFactor = 1.1;
-        public double HoldTwoKeyGapRatio = 0.8, HoldTwoKeyMin = 0.6;
+        //  2키기반 타법 (2키·3키, 2키기반 설정의 3키·4키 질주·트릴. 4키기반 설정의 2키 구간도):
+        //   3.0.9 사용자 "2키기반일 때 키 누르는 시간이 너무 길다" → PP67 Gears of Fate 2키기반 키뷰어(검지 간격 50ms 안 50 · 83ms 안 67 · 150ms 안 100ms).
+        //   3.0.10 사용자 "2키기반일 때 전반적인 키 누름시간 소폭 줄이고, 손속이 빨라지면 그에 따라 키 누르는 시간도 조금씩 줄어들게":
+        //   손가락 누름 × 0.92, 앞뒤 간격이 150ms(400 BPM)보다 짧으면 √(간격 / 150ms)배 (최소 0.4배). 빨라질수록 끊김 없이 줄어든다.
+        //   검지: 400 BPM 이하 76 · 600 BPM 62 · 720 BPM 57 · 1150 BPM 45 · 1500 BPM 39ms (3.0.9: 83 · 80 · 67 · 50 · 50, 125~150ms 간격은 99)
+        public double HoldRefGap = 0.150, HoldFourKeyFactor = 1.1;
+        public double HoldTwoKeyScale = 0.92, HoldTwoKeyMinRatio = 0.4;
         public double HoldFor(Role r, double localGap, bool fourKey)
         {
             if (fourKey) return HoldOf(r) * HoldFourKeyFactor;
-            bool fast = !double.IsInfinity(localGap) && localGap > 0 && localGap < HoldRefGap - 1e-9;
-            if (!fast) return HoldOf(r);
-            double byGap = localGap * HoldTwoKeyGapRatio * HoldOf(r) / HoldOf(Role.Index);
-            return Math.Min(HoldOf(r) * HoldTwoKeyFastFactor, Math.Max(HoldOf(r) * HoldTwoKeyMin, byGap));
+            double s = 1;
+            if (!double.IsInfinity(localGap) && localGap > 0 && localGap < HoldRefGap)
+                s = Math.Max(HoldTwoKeyMinRatio, Math.Sqrt(localGap / HoldRefGap));
+            return HoldOf(r) * HoldTwoKeyScale * s;
         }
 
         // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다

@@ -83,7 +83,9 @@ namespace TabeopMacro.Core
                 double g = double.PositiveInfinity, t = notes[i].Time;
                 for (int k = i - 1; k >= 0; k--) { double d = t - notes[k].Time; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
                 for (int k = i + 1; k < n; k++) { double d = notes[k].Time - t; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
-                len[i] = o.HoldFor(layout.Roles[notes[i].Slot], g, notes[i].Tier >= 4);
+                // 2키기반 설정의 3키·4키 질주·트릴(PP67, TwoKeyRuns)도 2키기반 타법 누름 (3.0.10)
+                bool twoKeyRun = o.TwoKeyRuns && (notes[i].Burst || notes[i].Trill) && notes[i].Tier <= 4;
+                len[i] = o.HoldFor(layout.Roles[notes[i].Slot], g, notes[i].Tier >= 4 && !twoKeyRun);
                 // 폭타는 짧게 (3.0.7, 지퍼 Hello (BPM) 2024 4000~8000 BPM 레인 중앙값 50ms)
                 if (notes[i].Barrage) len[i] = Math.Min(len[i], o.BarrageHoldSec);
             }

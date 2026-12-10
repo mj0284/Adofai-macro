@@ -124,12 +124,26 @@ namespace TabeopMacro.Core
                     int ch = ChainHand(notes, units, u, 0, units.Count - 1, main, layout, o, handAt, true);
                     if (ch >= 0) { hand = ch; beatHand = true; }
                 }
+                // 3.0.10: 2키 구간 정박 동타(2~4)는 주손 (사용자 "2키기반에서 왼손을 주손으로 쓰는 거, 정박인데도 왼손을 쓰는 것만 고쳐").
+                //  오른손이 막 쳐서(이어지는 동타 번갈기·4분 동타 번갈기) 왼손으로 가던 것. 주손이 손속 안이고 그 모양 손가락이 회복의 절반을 쉬었을 때만
+                //  (2키기반 규칙). 엇박 왼손 동타·큰 동타(5~8, 동타마다 손 바꿈)는 그대로
+                if (unit.Count > 1 && unit.Count <= 4 && !four[u] && burstAt[u] < 0 && hand != main && UnitOnBeat(notes, unit)
+                    && layout.Inner[main].Count > 0 && unit.Time - handAt[main] >= o.HandSecOf(main) - 1e-9)
+                {
+                    string nm;
+                    List<int> ms = ChordShape(layout, main, unit.Count, false, unit.Time, handChordAt, shapeTurn, o, out nm, 0.5);
+                    if (ms.Count >= unit.Count && st.AllFree(ms, unit.Time)) { hand = main; beatHand = true; }
+                }
                 // 2키기반 홑음도 박 안 위치로 손 (3.0.5, 지퍼 GEARS OF FATE): 그 손 검지가 다 쉬었으면 칸의 손(박·박 직전 = 오른손,
                 // 0.25·반박 = 왼손), 아니면 예전처럼 번갈아 (16분 연타는 2키 교대 그대로)
                 if (unit.Count == 1 && !four[u] && burstAt[u] < 0 && trillAt[u] < 0)
                 {
                     int wh = BeatWindowHand(notes[unit.Start].Beat, main);
                     if (wh >= 0 && wh != hand && layout.Inner[wh].Count > 0 && unit.Time - handAt[wh] >= o.FingerSecOf(wh) - 1e-9) hand = wh;
+                    // 3.0.10: 정박 홑음은 주손 검지 (사용자 "정박인데도 왼손을 쓰는거만 고쳐"). 박 직전 16분을 주손이 쳐서 검지가 덜 쉬었어도
+                    //  2키기반 규칙(회복의 절반)으로 누를 수 있으면 주손. 손속 안이 아니면 예전처럼 반대 손
+                    if (hand != main && OnBeat(notes[unit.Start].Beat) && layout.Inner[main].Count > 0
+                        && unit.Time - handAt[main] >= o.HandSecOf(main) - 1e-9 && st.IsFree(layout.Inner[main][0], unit.Time)) hand = main;
                 }
                 int sec = four[u] ? zone[u] : section;
                 // 반대 손이 손속 안쪽에서 막 움직였으면 손가락 회복 때문에 반대 손으로 넘기지 않는다
@@ -306,6 +320,22 @@ namespace TabeopMacro.Core
             return fr >= BeatWindowMain || fr < BeatWindowOff ? main : 1 - main;
         }
         internal const double BeatWindowMain = 0.69, BeatWindowOff = 0.19;
+
+        // 정박 = 박의 정수 자리 (3.0.10, 2키 구간 홑음·2~4동타는 주손). 박을 모르면 false
+        internal static bool OnBeat(double beat)
+        {
+            if (double.IsNaN(beat) || double.IsInfinity(beat)) return false;
+            double fr = beat - Math.Floor(beat);
+            return fr < OnBeatTol || fr > 1 - OnBeatTol;
+        }
+        const double OnBeatTol = 0.02;
+
+        // 동타는 음 하나라도 정박이면 정박 (박 앞에서 펼쳐 치는 동타·박 직전 좁은 짝: 퀘모 .969 → .997 → 1.024, Sentinel .917 → 1.0)
+        static bool UnitOnBeat(List<Note> notes, Unit unit)
+        {
+            for (int k = unit.Start; k < unit.Start + unit.Count; k++) if (OnBeat(notes[k].Beat)) return true;
+            return false;
+        }
         // 4구간 흐름의 박 위상: 16분 칸 A(= 박×4)에서 자리 = (A + ZonePhase) mod 4. 1이면 박 직전 16분이 주손 머리 (3.0.5)
         const int ZonePhase = 1;
 
@@ -1751,6 +1781,14 @@ namespace TabeopMacro.Core
             public bool Rested(int s, double t)
             {
                 return Free(s, t) && t - lastDown[s] >= o.RecoveryOf(layout.Roles[s], layout.Hand[s]) - 1e-9;
+            }
+
+            // 회복의 절반은 지나 누를 수 있는지 (2키기반 규칙)
+            public bool IsFree(int s, double t) { return Free(s, t); }
+            public bool AllFree(List<int> slots, double t)
+            {
+                foreach (int s in slots) if (!Free(s, t)) return false;
+                return true;
             }
 
             public bool AllRested(List<int> slots, double t)
