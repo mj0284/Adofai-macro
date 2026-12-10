@@ -193,18 +193,20 @@ namespace TabeopMacro.Core
         //  같은 키를 다시 누르기 전에는 뗀다 (Planner.BuildEvents).
         //  2키기반 타법 (2키·3키, 2키기반 설정의 3키·4키 질주·트릴. 4키기반 설정의 2키 구간도):
         //   3.0.9 사용자 "2키기반일 때 키 누르는 시간이 너무 길다" → PP67 Gears of Fate 2키기반 키뷰어(검지 간격 50ms 안 50 · 83ms 안 67 · 150ms 안 100ms).
-        //   3.0.10 사용자 "2키기반일 때 전반적인 키 누름시간 소폭 줄이고, 손속이 빨라지면 그에 따라 키 누르는 시간도 조금씩 줄어들게":
-        //   손가락 누름 × 0.92, 앞뒤 간격이 150ms(400 BPM)보다 짧으면 √(간격 / 150ms)배 (최소 0.4배). 빨라질수록 끊김 없이 줄어든다.
-        //   검지: 400 BPM 이하 76 · 600 BPM 62 · 720 BPM 57 · 1150 BPM 45 · 1500 BPM 39ms (3.0.9: 83 · 80 · 67 · 50 · 50, 125~150ms 간격은 99)
-        public double HoldRefGap = 0.150, HoldFourKeyFactor = 1.1;
-        public double HoldTwoKeyScale = 0.92, HoldTwoKeyMinRatio = 0.4;
-        public double HoldFor(Role r, double localGap, bool fourKey)
+        //   3.0.13 사용자 "2키 기반일 때 키누름은 왼손 오른손 번갈아가며 치는 속도에 따라 짧아져야 해, 지금은 너무 짧아"
+        //   (3.0.10의 × 0.92 · √(간격/150ms)는 400 BPM 76 → 1150 BPM 45ms로 너무 짧았다):
+        //   2키 누름 = 반대 손이 다음에 누르기까지(번갈아 치는 간격) × 손가락 누름 배수 비율, 위는 그 손가락 누름(검지 83ms), 아래는 그 절반.
+        //   검지: 720 BPM 이하 83 · 800 BPM 75 · 960 BPM 62 · 1150 BPM 52 · 1200 BPM 50ms (PP67: 간격 50ms 안 50 · 83ms 안 67~83)
+        public double HoldFourKeyFactor = 1.1;
+        public double HoldTwoKeyAltRatio = 1.0, HoldTwoKeyMinRatio = 0.5;
+        // alt = 이 음에서 반대 손이 다음에 누르기까지 (모르면 무한대)
+        public double HoldFor(Role r, double alt, bool fourKey)
         {
             if (fourKey) return HoldOf(r) * HoldFourKeyFactor;
-            double s = 1;
-            if (!double.IsInfinity(localGap) && localGap > 0 && localGap < HoldRefGap)
-                s = Math.Max(HoldTwoKeyMinRatio, Math.Sqrt(localGap / HoldRefGap));
-            return HoldOf(r) * HoldTwoKeyScale * s;
+            double cap = HoldOf(r);
+            if (double.IsInfinity(alt) || double.IsNaN(alt) || alt <= 0) return cap;
+            double byAlt = alt * HoldTwoKeyAltRatio * HoldOf(r) / HoldOf(Role.Index);
+            return Math.Max(HoldOf(r) * HoldTwoKeyMinRatio, Math.Min(cap, byAlt));
         }
 
         // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다

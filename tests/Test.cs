@@ -1550,13 +1550,16 @@ static class Test
             var slow = Planner.Build(Stream(300, 9), 1.0, false, L, o);
             var fast = Planner.Build(Stream(1150, 41), 1.0, false, L, o);
             double hs = holdOf(slow, 4), hf = holdOf(fast, 20);
-            // 3.0.10: 2키기반 누름은 손가락 누름 × 0.92 (사용자 "전반적으로 소폭 줄이고"), 400 BPM보다 빠르면 √(간격/150ms)배로 더 줄인다
-            Check(Math.Abs(hs - 0.92 * 0.92 * 0.090) < 1e-6, "느린 곳 검지 누름 시간 76ms가 아님: " + (hs * 1000).ToString("F1"));
-            // 3.0.9: 빠른 2키는 PP67(2키기반 고수)처럼 짧게 (사용자 "2키기반일 때 키 누르는 시간이 너무 길다"). 예전 지퍼 기준(더 길게)은 뺌
-            Check(hf >= 0.040 && hf <= 0.050 && hf < hs, "빠른 2키(1150 BPM, 간격 52ms) 검지 누름 45ms쯤: " + (hf * 1000).ToString("F1") + "ms");
+            // 3.0.13 사용자 "2키 기반일 때 키누름은 왼손 오른손 번갈아가며 치는 속도에 따라 짧아져야 해, 지금은 너무 짧아":
+            //  누름 = 반대 손이 다음에 누르기까지의 간격, 위는 검지 누름 83ms, 아래는 그 절반 (3.0.10의 76 → 45ms는 너무 짧았다)
+            Check(Math.Abs(hs - 0.92 * 0.090) < 1e-6, "느린 곳 검지 누름 시간 83ms가 아님: " + (hs * 1000).ToString("F1"));
+            Check(Math.Abs(hf - 60.0 / 1150) < 0.002 && hf < hs, "빠른 2키(1150 BPM) 검지 누름 = 번갈아 치는 간격 52ms: " + (hf * 1000).ToString("F1") + "ms");
             var mid = Planner.Build(Stream(720, 31), 1.0, false, L, o);
             double hm = holdOf(mid, 15);
-            Check(hm > hf && hm >= 0.052 && hm <= 0.062, "2키 720 BPM(간격 83ms) 검지 누름 57ms쯤: " + (hm * 1000).ToString("F1") + "ms");
+            Check(hm > hf && Math.Abs(hm - 0.92 * 0.090) < 0.002, "2키 720 BPM(간격 83ms) 검지 누름 83ms: " + (hm * 1000).ToString("F1") + "ms");
+            var f960 = Planner.Build(Stream(960, 31), 1.0, false, L, o);
+            double h960 = holdOf(f960, 15);
+            Check(Math.Abs(h960 - 0.0625) < 0.002, "2키 960 BPM 검지 누름 = 번갈아 치는 간격 62.5ms: " + (h960 * 1000).ToString("F1") + "ms");
             // 3.0.10 사용자 "손속이 빨라지면 그에 따라 키 누르는 시간도 조금씩 줄어들게": 빨라질수록 검지 누름이 줄기만 한다 (예전엔 400~480 BPM이 99ms로 튀었다)
             {
                 double prev = double.PositiveInfinity; var seq = new List<string>(); bool down = true;
@@ -1569,7 +1572,7 @@ static class Test
                     down &= h <= prev + 1e-6;
                     prev = h; seq.Add(bpm + ":" + (h * 1000).ToString("F0"));
                 }
-                Check(down, "2키 누름이 빨라질수록 줄어야 함: " + string.Join(" ", seq));
+                Check(down, "2키 누름이 빨라질수록 줄거나 같아야 함: " + string.Join(" ", seq));
                 Console.WriteLine("  2키 검지 누름: " + string.Join(" ", seq));
             }
             // 4키기반 설정도 2키 타법(800 BPM 아래)이면 같은 짧은 누름

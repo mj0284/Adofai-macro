@@ -81,13 +81,22 @@ namespace TabeopMacro.Core
             for (int i = 0; i < n; i++)
             {
                 if (notes[i].Slot < 0) continue;
-                // 앞뒤 음과의 간격 (같은 동타 짝은 건너뛴다)
-                double g = double.PositiveInfinity, t = notes[i].Time;
-                for (int k = i - 1; k >= 0; k--) { double d = t - notes[k].Time; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
-                for (int k = i + 1; k < n; k++) { double d = notes[k].Time - t; if (d > o.ChordGapSec + 1e-9) { g = Math.Min(g, d); break; } }
                 // 2키기반 설정의 3키·4키 질주·트릴(PP67, TwoKeyRuns)도 2키기반 타법 누름 (3.0.10)
                 bool twoKeyRun = o.TwoKeyRuns && (notes[i].Burst || notes[i].Trill) && notes[i].Tier <= 4;
-                len[i] = o.HoldFor(layout.Roles[notes[i].Slot], g, notes[i].Tier >= 4 && !twoKeyRun);
+                bool fourKey = notes[i].Tier >= 4 && !twoKeyRun;
+                // 2키 누름은 반대 손이 다음에 누르기까지의 간격으로 (3.0.13, 같은 순간 동타 짝은 건너뛴다, 1초 넘게 없으면 무한대)
+                double alt = double.PositiveInfinity, t = notes[i].Time;
+                if (!fourKey)
+                {
+                    int h = layout.Hand[notes[i].Slot];
+                    for (int k = i + 1; k < n; k++)
+                    {
+                        double d = notes[k].Time - t;
+                        if (d > 1.0) break;
+                        if (notes[k].Slot >= 0 && layout.Hand[notes[k].Slot] != h && d > o.ChordGapSec + 1e-9) { alt = d; break; }
+                    }
+                }
+                len[i] = o.HoldFor(layout.Roles[notes[i].Slot], alt, fourKey);
                 // 폭타는 짧게 (3.0.7, 지퍼 Hello (BPM) 2024 4000~8000 BPM 레인 중앙값 50ms)
                 if (notes[i].Barrage) len[i] = Math.Min(len[i], o.BarrageHoldSec);
             }
