@@ -18,6 +18,11 @@ namespace TabeopMacro.Game
         public double MaxStallMs;
         public double MaxStallAt;   // 가장 길게 멈춘 곡 시각(초)
         public int StuckReleased;   // 시작할 때 눌린 채로 남아 있어서 뗀 키
+        // 3.0.9: SendInput 한 번이 8ms 넘게 걸린 횟수. SendInput은 모든 저수준 키보드 훅(이 모드·게임 비동기 입력·
+        // 다른 모드·다른 프로그램)이 키를 받을 때까지 기다리므로, 여기서 늦으면 훅 쪽이 느린 것이다 (스레드 멈춤과 구분)
+        public int SendBlocks;
+        public double MaxSendMs;
+        public double MaxSendAt;    // 가장 오래 걸린 SendInput의 곡 시각(초)
     }
 
     // 전용 스레드가 계획된 키 이벤트를 정확한 시각에 SendInput으로 보낸다.
@@ -121,7 +126,8 @@ namespace TabeopMacro.Game
                         continue;
                     }
 
-                    // 이 스레드가 15ms 넘게 못 돌았으면 기록한다 (GC로 프로세스 전체가 멈추면 키도 같이 늦는다)
+                    // 이 스레드가 15ms 넘게 못 돌았으면 기록한다 (GC로 프로세스 전체가 멈추면 키도 같이 늦는다).
+                    // SendInput 안에서 기다린 시간은 빼고 잰다 (그건 SendBlocks로 따로)
                     double t = Now;
                     if (t - lastIter > 0.015)
                     {
@@ -170,7 +176,20 @@ namespace TabeopMacro.Game
                         else Queue(s.Vk[ev.Slot], ev.Slot, false, ref count);
                         s.Cursor++;
                     }
-                    if (count > 0) Native.Send(batch, count);
+                    if (count > 0)
+                    {
+                        long st = Stopwatch.GetTimestamp();
+                        KeyHook.SendStamp = st;
+                        Native.Send(batch, count);
+                        double ms = (Stopwatch.GetTimestamp() - st) * 1000.0 / Stopwatch.Frequency;
+                        if (ms > 8)
+                        {
+                            PlayReport r = s.Report;
+                            r.SendBlocks++;
+                            if (ms > r.MaxSendMs) { r.MaxSendMs = ms; r.MaxSendAt = now; }
+                        }
+                        lastIter = Now;
+                    }
                 }
             }
             finally

@@ -245,6 +245,7 @@ namespace TabeopMacro.Core
                 }
             }
             if (o.SyncRelease) SyncReleases(plan, useOf, layout, o);
+            ThumbLanes(notes, uses, useOf, layout);
 
             var events = new List<KeyEvent>(notes.Count * 2);
             for (int s = 0; s < slotCount; s++)
@@ -402,6 +403,38 @@ namespace TabeopMacro.Core
                 if (lastOfStrike > handLast[h]) handLast[h] = lastOfStrike;
             }
             for (int k = 0; k < 2; k++) Close(open[k], plan, useOf, layout, o, holdEnds);
+        }
+
+        // 가장 안쪽 엄지(엄지1: Space·한영) 레인은 같은 손 검지 레인보다 살짝 짧게 (3.0.9 사용자 요청, 10·12·16키).
+        //  엄지는 쓸기에서 검지 바로 앞에 눌려 와이퍼·같은 시각 떼기로는 검지보다 길었다. 같은 손에서 가장 가까운(ThumbRefSec 안,
+        //  같은 묶음이면 그 묶음) 검지 레인의 ThumbLaneRatio. 묶음(Sync)에는 남고 엄지만 묶음보다 조금 먼저 뗀다.
+        //  가까운 검지가 없으면 엄지 혼자 누름 시간(HoldFor, 검지의 0.9배) 그대로. 홀드·재입력은 그대로
+        const double ThumbLaneRatio = 0.9, ThumbRefSec = 0.15;
+
+        static void ThumbLanes(List<Note> notes, List<Use>[] uses, Use[] useOf, Layout layout)
+        {
+            for (int i = 0; i < notes.Count; i++)
+            {
+                Use u = useOf[i];
+                if (u == null || u.Hold || !u.Single || layout.Roles[u.Slot] != Role.Thumb1) continue;
+                int ix = layout.SlotOf[layout.Hand[u.Slot], (int)Role.Index];
+                if (ix < 0) continue;
+                Use best = null;
+                foreach (Use w in uses[ix])
+                {
+                    if (w.Hold || !w.Single || Math.Abs(w.Down - u.Down) > ThumbRefSec) continue;
+                    bool same = notes[i].Sync >= 0 && notes[w.Note].Sync == notes[i].Sync;
+                    bool bestSame = best != null && notes[i].Sync >= 0 && notes[best.Note].Sync == notes[i].Sync;
+                    if (best == null || (same && !bestSame) || (same == bestSame && Math.Abs(w.Down - u.Down) < Math.Abs(best.Down - u.Down))) best = w;
+                }
+                if (best == null || best.Up <= best.Down) continue;
+                // 묶음 안 엄지는 같은 묶음 검지만 본다 (다른 묶음 검지로 맞추면 묶음보다 늦게 뗄 수 있다)
+                if (notes[i].Sync >= 0 && notes[best.Note].Sync != notes[i].Sync) continue;
+                double up = u.Down + ThumbLaneRatio * (best.Up - best.Down);
+                if (notes[i].Sync >= 0 && up >= u.Up) continue;   // 묶음에선 줄이기만 (검지 뒤에 누른 엄지는 이미 짧다)
+                u.Up = up;
+                u.FixedUp = true;
+            }
         }
 
         // 밖안 쓸기 순서의 자리 (바깥 0 → 안쪽 7): 소 · 손날2 · 약 · 손날1 · 중 · 엄지2 · 엄지 · 검 (Fingering.Sweep8)

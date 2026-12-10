@@ -151,6 +151,7 @@ namespace TabeopMacro.Game
             Status = "재생 중 (절대 시각)";
             healthFrames = 0; lastFired = 0; lastInjected = KeyHook.Injected;
             KeyHook.Reinstall();   // 게임 훅보다 앞에 두고, 윈도우가 빼 버렸으면 되살린다
+            KeyHook.ResetStats();
             GcControl.Pause();
             Main.Log(string.Format("재생 시작: {0} 상태, {1} (곡 {2:F3}초, 첫 노트 {3}, GC {4})",
                 state, floor >= 0 ? "타일 " + floor + " 다음부터" : "타일을 못 읽어 시각 기준 (게임 타일 " + current + ")",
@@ -194,6 +195,7 @@ namespace TabeopMacro.Game
                 FingerOptions options = s.ToOptions();
                 if (chatter > 0) options.RepressSec = (chatter + 1) / 1000.0;
                 plan = Planner.Build(tiles, pitch, GameBridge.MultitapHitOnce(), l, options);
+                SaveTiles(tiles);
                 layout = l;
                 slotVk = l.Vk.ToArray();
                 planFloors = floors; planCount = floors.Count; planPitch = pitch; planLast = last; planSig = sig;
@@ -212,6 +214,23 @@ namespace TabeopMacro.Game
             return true;
         }
 
+        // 게임이 준 타일을 그대로 last_tiles.csv로 남긴다 (3.0.9). Parse.exe 출력과 같은 칸 + 다중탭 수:
+        // Sim.exe last_tiles.csv events.csv 로 게임 안 계획을 그대로 다시 만들어 tufreplay.py check에 쓴다
+        static void SaveTiles(TileData[] tiles)
+        {
+            try
+            {
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                var sb = new System.Text.StringBuilder(tiles.Length * 48);
+                foreach (TileData t in tiles)
+                    sb.Append(t.EntryTime.ToString("F9", ci)).Append(',').Append(t.MidSpin ? 1 : 0).Append(',').Append(t.Bpm.ToString("F6", ci))
+                      .Append(',').Append(t.HoldLength).Append(',').Append(t.Auto ? 1 : 0).Append(',').Append(t.SongBpm.ToString("F6", ci))
+                      .Append(',').Append(t.TapsNeeded).AppendLine();
+                System.IO.File.WriteAllText(System.IO.Path.Combine(Main.ModPath, "last_tiles.csv"), sb.ToString());
+            }
+            catch (Exception e) { Main.Log("last_tiles.csv 저장 실패: " + e.Message); }
+        }
+
         void Stop(string why)
         {
             if (session)
@@ -220,9 +239,11 @@ namespace TabeopMacro.Game
                 long heapMb = GcControl.Resume();
                 if (r != null)
                     Main.Log(string.Format("재생 끝 ({0}): 누름 {1}개, 10ms 넘게 늦음 {2}개(최대 {3:F0}ms), 너무 늦어 버림 {4}개, "
-                        + "입력 스레드 멈춤 {5}번(최대 {6:F0}ms, 곡 {7:F2}초, 그 사이 GC {8}번), 눌린 채 남은 키 뗌 {9}개, 손 키 막음 {10}개{11}",
+                        + "입력 스레드 멈춤 {5}번(최대 {6:F0}ms, 곡 {7:F2}초, 그 사이 GC {8}번), 눌린 채 남은 키 뗌 {9}개, 손 키 막음 {10}개{11}"
+                        + " · SendInput 8ms 넘게 걸림 {12}번(최대 {13:F0}ms, 곡 {14:F2}초) · 이 모드 훅이 키를 받기까지 최대 {15:F1}ms · 뒤 훅들(게임 입력 등) 최대 {16:F1}ms, 8ms 넘음 {17}번",
                         why, r.Sent, r.Late, r.MaxLateMs, r.Skipped, r.Stalls, r.MaxStallMs, r.MaxStallAt, r.StallsGc,
-                        r.StuckReleased, KeyHook.BlockedPhysical, heapMb >= 0 ? ", GC 끈 동안 힙 +" + heapMb + "MB" : ""));
+                        r.StuckReleased, KeyHook.BlockedPhysical, heapMb >= 0 ? ", GC 끈 동안 힙 +" + heapMb + "MB" : "",
+                        r.SendBlocks, r.MaxSendMs, r.MaxSendAt, KeyHook.MaxHookLagMs, KeyHook.MaxChainMs, KeyHook.SlowChain));
                 KeyHook.BlockedPhysical = 0;
             }
             session = false;

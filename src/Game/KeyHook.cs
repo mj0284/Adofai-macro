@@ -26,6 +26,14 @@ namespace TabeopMacro.Game
         public static volatile int Captured;       // 잡힌 키 VK (0 = 아직)
         public static volatile int Injected;       // 훅이 본 매크로 키 수 (훅이 살아 있는지 확인용)
         public static volatile int BlockedPhysical;// 막은 손 키 수
+        // 3.0.9 진단: 입력 스레드가 SendInput을 부른 뒤 이 훅이 매크로 키를 받기까지(MaxHookLagMs),
+        // 이 훅 뒤의 훅들(게임 비동기 입력·다른 모드)이 키를 넘겨받아 처리하는 데 걸린 시간(MaxChainMs, 8ms 넘은 횟수 SlowChain).
+        // 재생을 시작할 때 Driver가 ResetStats로 0으로 돌린다
+        public static double MaxHookLagMs, MaxChainMs;
+        public static int SlowChain;
+        static long sendStamp;
+        public static long SendStamp { set { Interlocked.Exchange(ref sendStamp, value); } }
+        public static void ResetStats() { MaxHookLagMs = 0; MaxChainMs = 0; SlowChain = 0; Interlocked.Exchange(ref sendStamp, 0); }
         public static bool Running { get { return hook != IntPtr.Zero; } }
         public static string Error = "";
 
@@ -56,7 +64,8 @@ namespace TabeopMacro.Game
         {
             if (thread != null || !Native.IsWindows) return;
             myPid = (uint)Process.GetCurrentProcess().Id;
-            thread = new Thread(Loop) { IsBackground = true, Name = "TabeopMacro KeyHook" };
+            // 저수준 훅은 체인 앞쪽이 늦으면 뒤(게임 입력)도 늦는다 → 입력 스레드처럼 높은 우선순위 (3.0.9)
+            thread = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "TabeopMacro KeyHook" };
             thread.Start();
         }
 
@@ -146,7 +155,16 @@ namespace TabeopMacro.Game
             bool down = m == 0x0100 || m == 0x0104;           // WM_KEYDOWN, WM_SYSKEYDOWN
             bool injected = (flags & 0x10) != 0;               // 매크로가 보낸 키
 
-            if (injected) Injected++;
+            if (injected)
+            {
+                Injected++;
+                long st = Interlocked.Read(ref sendStamp);
+                if (st != 0)
+                {
+                    double lag = (Stopwatch.GetTimestamp() - st) * 1000.0 / Stopwatch.Frequency;
+                    if (lag > MaxHookLagMs && lag < 5000) MaxHookLagMs = lag;
+                }
+            }
             else
             {
                 if (Capturing && GameForeground())
@@ -163,7 +181,14 @@ namespace TabeopMacro.Game
             }
 
             // 다음 훅(게임의 비동기 입력)에는 넘겨 주고, 윈도우 단축키 처리만 막는다
+            long c0 = Stopwatch.GetTimestamp();
             IntPtr r = CallNextHookEx(hook, nCode, wParam, lParam);
+            if (injected)
+            {
+                double ms = (Stopwatch.GetTimestamp() - c0) * 1000.0 / Stopwatch.Frequency;
+                if (ms > MaxChainMs) MaxChainMs = ms;
+                if (ms > 8) SlowChain++;
+            }
             if (Block && SystemKey(vk) && GameForeground()) return (IntPtr)1;
             return r;
         }

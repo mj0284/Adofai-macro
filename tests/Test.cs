@@ -112,17 +112,33 @@ static class Test
             && p.Strikes[p.Notes[i].Strike].Rounds == 1;
         var groups = Enumerable.Range(0, p.Notes.Count).Where(i => p.Notes[i].Sync >= 0).GroupBy(i => p.Notes[i].Sync)
             .Select(g => g.OrderBy(i => down[i]).ThenBy(i => i).ToList()).OrderBy(g => down[g[0]]).ToList();
-        int bad = 0;
+        int bad = 0, longThumb = 0;
+        Func<int, bool> thumb1 = i => L.Roles[p.Notes[i].Slot] == Role.Thumb1;
         foreach (var g in groups)
         {
             // 같은 시각 묶음 (원래 규칙, 3.0.1): 다 같은 시각에 뗀다.
             // 와이퍼 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키): 누른 순서의 거꾸로 (먼저 누른 바깥 키를 가장 늦게), 안쪽 키도 1ms 이상 누름
-            double u0 = up[g[0]], last = g.Max(i => down[i]);
+            // 엄지1(Space·한영)은 3.0.9부터 같은 묶음 검지 레인의 0.9배라 묶음보다 먼저 뗄 수 있다 (사용자: 검지보다 살짝 작게)
+            var gn = g.Where(i => !thumb1(i)).ToList();
+            if (gn.Count == 0) gn = g;
+            double u0 = up[gn[0]], last = g.Max(i => down[i]);
             bool wiper = g.All(i => p.Notes[i].Wiper);
             bool ok = g.Count >= 2 && g.All(i => cand(i)) && (wiper || g.All(i => !p.Notes[i].Wiper));
-            if (wiper) for (int q = 1; q < g.Count; q++) ok &= up[g[q]] <= up[g[q - 1]] + 1e-9 || down[g[q]] == down[g[q - 1]];
-            else ok &= g.All(i => up[i] == u0);
+            if (wiper) for (int q = 1; q < gn.Count; q++) ok &= up[gn[q]] <= up[gn[q - 1]] + 1e-9 || down[gn[q]] == down[gn[q - 1]];
+            else ok &= gn.All(i => up[i] == u0);
+            // 엄지1은 원래 규칙보다 늦게 떼지는 않는다: 같은 시각 묶음이면 묶음 시각까지, 와이퍼면 먼저 누른 키들보다 늦지 않게
+            foreach (int ti in g.Where(i => thumb1(i)))
+            {
+                var before = gn.Where(k => down[k] < down[ti] - 1e-9).ToList();
+                if (!wiper) ok &= up[ti] <= u0 + 1e-9;
+                else if (before.Count > 0) ok &= up[ti] <= before.Min(k => up[k]) + 1e-9;
+            }
             ok &= g.All(i => up[i] >= down[i] + 0.001 - 1e-9);
+            foreach (int ti in g.Where(i => thumb1(i)))
+            {
+                var ix = g.Where(i => L.Hand[p.Notes[i].Slot] == L.Hand[p.Notes[ti].Slot] && L.Roles[p.Notes[i].Slot] == Role.Index).ToList();
+                if (ix.Count > 0 && up[ti] - down[ti] > ix.Max(i => up[i] - down[i]) + 1e-6) longThumb++;
+            }
             ok &= g.Select(i => L.Hand[p.Notes[i].Slot]).Distinct().Count() == 1;
             ok &= g.Select(i => p.Notes[i].Slot).Distinct().Count() == g.Count;
             ok &= !holdEnds.Any(t => t > last && t < u0 + 1e-9);
@@ -148,6 +164,7 @@ static class Test
         Check(merged == 0, name + ": 다음 누름과 붙어 버린 묶음 " + merged);
         int split = p.Strikes.Count(st => st.Notes.Select(i => p.Notes[i].Sync).Distinct().Count() > 1);
         Check(bad == 0, name + ": 잘못된 묶음 " + bad);
+        Check(longThumb == 0, name + ": 검지보다 긴 엄지1 레인 " + longThumb);
         Check(split == 0, name + ": 동시에 누른 키가 다른 묶음으로 갈라짐 " + split);
         if (perLeft > 0 || perRight > 0)
             for (int h = 0; h < 2; h++)
@@ -353,7 +370,8 @@ static class Test
             }
         }
 
-        // 3동타가 빠르게 이어지면: 24비트 9키 (오 소약중 → 오 검·엄지2 → 왼 약중검), 32비트 12키
+        // 3동타가 빠르게 이어지면 손을 번갈아 검중약 (3.0.8, 사용자 "3동타를 검+엄지 2키 또는 중약소로 처리하는 거 고치고").
+        //  예전 9키(오 소약중 → 오 검·엄지2 → 왼 약중검)·12키는 손을 번갈아도 약지가 회복의 절반도 못 쉬는 초고속 줄만
         foreach (int cls in new[] { 24, 32 })
         {
             double song = 200, g = 240.0 / (song * cls);
@@ -362,9 +380,7 @@ static class Test
             var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
             Validate(p, 36, o, "chord3 " + cls);
             var sets = Enumerable.Range(0, 12).Select(c => string.Join(" ", Enumerable.Range(3 * c, 3).Select(i => L.Label[p.Notes[i].Slot]).OrderBy(x => x))).ToList();
-            string[] want = cls == 24
-                ? new[] { "= BS \\", ", . P", "1 2 E" }
-                : new[] { "= BS \\", ", . P", "1 2 Tab", "C E Spc" };
+            string[] want = { "= BS P", "1 2 E" };
             for (int c = 0; c < 12; c++)
             {
                 string w = string.Join(" ", want[c % want.Length].Split(' ').OrderBy(x => x));
@@ -1459,8 +1475,17 @@ static class Test
             var fast = Planner.Build(Stream(1150, 41), 1.0, false, L, o);
             double hs = holdOf(slow, 4), hf = holdOf(fast, 20);
             Check(Math.Abs(hs - 0.92 * 0.090) < 1e-6, "느린 곳 검지 누름 시간 83ms가 아님: " + (hs * 1000).ToString("F1"));
-            Check(hf >= hs * 1.1, "빠른 2키(1150 BPM)는 누름 시간이 느린 곳보다 길어야 함 (지퍼 100~117ms): " + (hf * 1000).ToString("F1") + "ms");
-            Console.WriteLine("  누름 시간: 2키 300 BPM " + (hs * 1000).ToString("F0") + "ms, 2키 1150 BPM " + (hf * 1000).ToString("F0") + "ms");
+            // 3.0.9: 빠른 2키는 PP67(2키기반 고수)처럼 짧게 (사용자 "2키기반일 때 키 누르는 시간이 너무 길다"). 예전 지퍼 기준(더 길게)은 뺌
+            Check(hf >= 0.040 && hf <= 0.060 && hf < hs, "빠른 2키(1150 BPM, 간격 52ms) 검지 누름은 PP67처럼 50ms쯤: " + (hf * 1000).ToString("F1") + "ms");
+            var mid = Planner.Build(Stream(720, 31), 1.0, false, L, o);
+            double hm = holdOf(mid, 15);
+            Check(hm > hf && hm >= 0.060 && hm <= 0.075, "2키 720 BPM(간격 83ms) 검지 누름은 PP67처럼 67ms쯤: " + (hm * 1000).ToString("F1") + "ms");
+            // 4키기반 설정도 2키 타법(800 BPM 아래)이면 같은 짧은 누름
+            var mid4 = Planner.Build(Stream(720, 31), 1.0, false, L, Prod(true));
+            var two4 = Enumerable.Range(8, 16).Where(i => mid4.Notes[i].Tier <= 2 && L.Roles[mid4.Notes[i].Slot] == Role.Index).ToList();
+            Check(two4.Count > 0 && two4.All(i => Math.Abs(holdOf(mid4, i) - hm) < 0.002), "4키기반 설정의 2키(720 BPM)도 같은 누름: "
+                + string.Join(",", two4.Select(i => (holdOf(mid4, i) * 1000).ToString("F0"))));
+            Console.WriteLine("  누름 시간: 2키 300 BPM " + (hs * 1000).ToString("F0") + "ms, 720 BPM " + (hm * 1000).ToString("F0") + "ms, 1150 BPM " + (hf * 1000).ToString("F0") + "ms");
             var o4 = Prod(true);
             var four = Planner.Build(Stream(1150, 41), 1.0, false, L, o4);
             double h4 = Enumerable.Range(10, 20).Select(i => holdOf(four, i)).OrderBy(x => x).ElementAt(10);   // 중앙값 (손 묶음 맞춰 뗌 포함)

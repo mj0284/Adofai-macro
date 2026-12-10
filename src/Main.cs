@@ -13,11 +13,13 @@ namespace TabeopMacro
         static UnityModManager.ModEntry mod;
         static GameObject host;
         static string settingsPath;
+        internal static string ModPath = "";
 
         public static bool Load(UnityModManager.ModEntry modEntry)
         {
             mod = modEntry;
             settingsPath = Path.Combine(modEntry.Path, "Settings.txt");
+            ModPath = modEntry.Path;
             Settings = Settings.Load(settingsPath);
             GameBridge.Init(Log);
             LimiterWatch.Init(modEntry.Path);

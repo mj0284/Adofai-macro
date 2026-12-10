@@ -1213,12 +1213,13 @@ namespace TabeopMacro.Core
                     if (t - handAt[hand] < o.HandSecOf(hand) - 1e-9 && t - handAt[1 - hand] >= o.HandSecOf(1 - hand) - 1e-9 && layout.Inner[1 - hand].Count > 0)
                         hand = 1 - hand;
                     string nm;
-                    // 3동타가 빠르게 이어지면(손을 번갈아도 약지가 회복 못 함) 24비트는 9키, 그 밖은 12키로 돌린다 (사용자 규칙)
-                    //  9키: 오 소약중 → 오 검·엄지2 → 왼 약중검 / 12키: 오 소약중 → 오 검·엄지2 → 왼 소약중 → 왼 검·엄지2
+                    // 3동타가 빠르게 이어지면 손을 번갈아 검중약 (3.0.8, 사용자 "3동타를 검+엄지 2키 또는 중약소로 처리하는 거 고치고"):
+                    //  같은 손가락은 회복의 절반까지 당겨 쓴다. 손을 번갈아도 약지가 그 절반도 못 쉬는 초고속 줄만 예전처럼
+                    //  24비트는 9키, 그 밖은 12키로 돌린다 (9키: 오 소약중 → 오 검·엄지2 → 왼 약중검 / 12키: 오 소약중 → 오 검·엄지2 → 왼 소약중 → 왼 검·엄지2)
                     double g3 = double.PositiveInfinity;
                     if (k > a && units[k - 1].Count == 3) g3 = Math.Min(g3, t - units[k - 1].Time);
                     if (k < b && units[k + 1].Count == 3) g3 = Math.Min(g3, units[k + 1].Time - t);
-                    if (m == 3 && 2 * g3 < o.RecoveryOf(Role.Ring))
+                    if (m == 3 && 2 * g3 < 0.5 * o.RecoveryOf(Role.Ring))
                     {
                         chain3 = prevK >= 0 && units[prevK].Count == 3 && t - units[prevK].Time < ChordAlternateSec ? chain3 + 1 : 0;
                         double db = k < b && units[k + 1].Count == 3 ? notes[units[k + 1].Start].Beat - notes[unit.Start].Beat
@@ -1577,7 +1578,7 @@ namespace TabeopMacro.Core
             return string.Join("+", names.ToArray());
         }
 
-        // 4구간 자리의 모양 (바로 뒤 꼬리를 미리 못 정한 경우). 머리: 홑음 바깥 손가락 / 2동타 약지+중지 / 3동타 소지+약지+중지.
+        // 4구간 자리의 모양 (바로 뒤 꼬리를 미리 못 정한 경우). 머리: 홑음 바깥 손가락 / 2동타 약지+중지 / 3동타 검지+중지+약지 (3.0.8).
         // 꼬리: 홑음 안쪽 손가락 / 2동타 검지+엄지 (사용자 규칙). 4동타부터는 동타 모양 그대로 (5 = +엄지 한 손, 6부터 양손).
         static List<int> PosShape(Layout layout, int hand, bool isHead, int m, RollStyle style, out string name)
         {
@@ -1591,7 +1592,9 @@ namespace TabeopMacro.Core
             }
             Role[] roles = null;
             if (m == 2) roles = isHead ? new[] { Role.Ring, Role.Middle } : new[] { Role.Index, Role.Thumb1 };
-            else if (m == 3 && isHead) roles = new[] { Role.Pinky, Role.Ring, Role.Middle };
+            // 3동타 머리는 꼬리가 정해지지 않았으면 검중약 (3.0.8, 사용자 "3동타를 중약소로 처리하는 거 고치고").
+            //  꼬리(검지)가 바로 뒤에 오는 3동타+1키 롤의 소약중 → 검은 GroupShape가 따로 정한다 (사용자 규칙 그대로)
+            else if (m == 3 && isHead) roles = new[] { Role.Index, Role.Middle, Role.Ring };
             if (roles != null)
             {
                 var r = new List<int>();

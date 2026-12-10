@@ -1,10 +1,11 @@
 // 맵 시뮬레이션: python parse.py level.adofai tiles.csv  →  Sim tiles.csv events.csv [시작타일 끝타일]
+// tiles.csv 대신 게임 안 계획이 쓴 타일 (모드 폴더 last_tiles.csv, 3.0.9)을 넣으면 게임 안 계획과 똑같다
 // 매크로 계획기(src/Core)를 그 맵에 돌려 요약·구간·오차를 찍고, 시작~끝 타일의 입력을 한 줄씩 보여 준다.
 using System; using System.IO; using System.Linq; using System.Collections.Generic; using System.Globalization; using TabeopMacro.Core;
 static class Sim { static void Main(string[] a) {
   Console.OutputEncoding = System.Text.Encoding.UTF8;
   var ci = CultureInfo.InvariantCulture;
-  var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = 1, Bpm = double.Parse(q[2], ci), Auto = q.Length > 4 && q[4] == "1", SongBpm = q.Length > 5 ? double.Parse(q[5], ci) : 0 }).ToArray();
+  var tiles = File.ReadAllLines(a[0]).Select(l => l.Split(',')).Select(q => new TileData { EntryTime = double.Parse(q[0], ci), MidSpin = q[1] == "1", HoldLength = q.Length > 3 ? int.Parse(q[3]) : -1, TapsNeeded = q.Length > 6 ? int.Parse(q[6]) : 1, Bpm = double.Parse(q[2], ci), Auto = q.Length > 4 && q[4] == "1", SongBpm = q.Length > 5 ? double.Parse(q[5], ci) : 0 }).ToArray();
   // 환경 변수: SETTINGS=모드의 Settings.txt 경로 (그 배치·설정 그대로 계획), BASE=4 / BASE=2 (기반 바꿔 보기),
   //            LIMITER=KeyboardChatterBlocker의 Setting.json 경로 (키 제한·채터 임계값에 걸리는 입력 찾기)
   string err; Layout L; FingerOptions o;
@@ -34,10 +35,10 @@ static class Sim { static void Main(string[] a) {
   // 키 수 분포
   Console.WriteLine("구간 키 수별 입력: " + string.Join(", ", n.GroupBy(x => x.Tier).OrderBy(g => g.Key).Select(g => g.Key + "키 " + g.Count())));
   // 가장 빠른 간격
-  var gaps = Enumerable.Range(1, n.Count - 1).Select(i => n[i].Time - n[i - 1].Time).Where(g => g > 1e-6).ToList();
-  Console.WriteLine("가장 짧은 입력 간격 " + (gaps.Min() * 1000).ToString("F2") + "ms (= " + (60 / gaps.Min()).ToString("F0") + " BPM), 동시(0ms) 입력 " + Enumerable.Range(1, n.Count - 1).Count(i => n[i].Time - n[i - 1].Time <= 1e-6));
+  var gaps = Enumerable.Range(1, Math.Max(0, n.Count - 1)).Select(i => n[i].Time - n[i - 1].Time).Where(g => g > 1e-6).ToList();
+  if (gaps.Count > 0) Console.WriteLine("가장 짧은 입력 간격 " + (gaps.Min() * 1000).ToString("F2") + "ms (= " + (60 / gaps.Min()).ToString("F0") + " BPM), 동시(0ms) 입력 " + Enumerable.Range(1, n.Count - 1).Count(i => n[i].Time - n[i - 1].Time <= 1e-6));
   // 손별 최소 타격 간격
-  for (int h = 0; h < 2; h++) { var ts = p.Strikes.Where(s => s.Hand == h).Select(s => s.Time).OrderBy(x => x).ToList(); double m = Enumerable.Range(1, ts.Count - 1).Min(i => ts[i] - ts[i - 1]); Console.WriteLine((h == 0 ? "왼손" : "오른손") + " 타격 " + ts.Count + "번, 최소 간격 " + (m * 1000).ToString("F1") + "ms (= " + (60 / m).ToString("F0") + " BPM)"); }
+  for (int h = 0; h < 2; h++) { var ts = p.Strikes.Where(s => s.Hand == h).Select(s => s.Time).OrderBy(x => x).ToList(); if (ts.Count < 2) continue; double m = Enumerable.Range(1, ts.Count - 1).Min(i => ts[i] - ts[i - 1]); Console.WriteLine((h == 0 ? "왼손" : "오른손") + " 타격 " + ts.Count + "번, 최소 간격 " + (m * 1000).ToString("F1") + "ms (= " + (60 / m).ToString("F0") + " BPM)"); }
   // 판정 오차 분포
   var errs = n.Select(x => Math.Abs(x.Press - x.Time) * 1000).ToList();
   foreach (var x in n.Where(x => Math.Abs(x.Press - x.Time) * 1000 > 16.67).Take(3)) Console.WriteLine("  큰 오차: " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + x.Label + " " + ((x.Press - x.Time) * 1000).ToString("F1") + "ms");

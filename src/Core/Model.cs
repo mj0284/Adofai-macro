@@ -175,7 +175,8 @@ namespace TabeopMacro.Core
         // 누름: 키를 누르고 있는 시간 배수. 힘이 약하거나 큰 부위일수록 늦게 뗀다.
         static readonly double[] recovery = { 1.0, 1.0, 1.15, 1.3, 1.2, 1.2, 1.6, 1.6 };
         //  누름 배수는 지퍼 GEARS OF FATE 키뷰어 중앙값 (3.0.5, TapSec 90ms 기준): 검 83 · 중 100 · 약 133 · 소 167 · 엄지 50 · 엄지2 67 · 손날 150ms
-        static readonly double[] hold = { 0.92, 1.11, 1.48, 1.85, 0.56, 0.74, 1.67, 1.67 };
+        //  엄지1은 3.0.9부터 검지의 0.9배 (사용자: 가장 안쪽 엄지 레인은 검지보다 살짝 작게. 예전 지퍼 0.56 = 50ms)
+        static readonly double[] hold = { 0.92, 1.11, 1.48, 1.85, 0.83, 0.74, 1.67, 1.67 };
 
         public double RecoveryOf(Role r) { return FingerSec * (HumanFingers ? recovery[(int)r] : 1.0); }
         // 손 h의 그 손가락 회복 (손속에 비례)
@@ -188,12 +189,18 @@ namespace TabeopMacro.Core
         //  4키기반 음: × 1.1 (지퍼 4키 구간 중앙값 100~117ms, 매크로 110ms. 중지·약지가 많아 2키보다 레인이 길다).
         //  3.0.2의 "빨라질수록 짧게"(최소 40%)는 사용자가 "레인이 너무 짧다"고 해서 지퍼 기준으로 바꿈.
         //  같은 키를 다시 누르기 전에는 뗀다 (Planner.BuildEvents).
+        //  3.0.9 2키·3키 (사용자 "2키기반일 때(4키기반 설정의 2키 타법도) 키 누르는 시간이 너무 길다", PP67 Gears of Fate 2키기반 키뷰어):
+        //   PP67 검지 홑음 레인 중앙값 = 앞뒤 간격 50ms 안 50ms · 83ms 안 67ms · 150ms 안 100ms (지퍼 2키는 100~117ms로 길었다).
+        //   → 400 BPM보다 빠르면 간격 × 0.8 (손가락 누름 배수 비율만큼), 아래는 그 손가락 누름의 0.6배, 위는 예전 값(× 1.2)
         public double HoldRefGap = 0.150, HoldTwoKeyFastFactor = 1.2, HoldFourKeyFactor = 1.1;
+        public double HoldTwoKeyGapRatio = 0.8, HoldTwoKeyMin = 0.6;
         public double HoldFor(Role r, double localGap, bool fourKey)
         {
             if (fourKey) return HoldOf(r) * HoldFourKeyFactor;
             bool fast = !double.IsInfinity(localGap) && localGap > 0 && localGap < HoldRefGap - 1e-9;
-            return HoldOf(r) * (fast ? HoldTwoKeyFastFactor : 1.0);
+            if (!fast) return HoldOf(r);
+            double byGap = localGap * HoldTwoKeyGapRatio * HoldOf(r) / HoldOf(Role.Index);
+            return Math.Min(HoldOf(r) * HoldTwoKeyFastFactor, Math.Max(HoldOf(r) * HoldTwoKeyMin, byGap));
         }
 
         // 양손이 번갈아 빈틈없이 덮으려면 오차가 손 간격의 1/4은 돼야 한다

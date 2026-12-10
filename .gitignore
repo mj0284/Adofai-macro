@@ -16,3 +16,5 @@ Settings.txt
 Settings.txt.*
 # 맵 파일
 *.adofai
+# 게임 안 계획이 쓴 타일 (진단용)
+last_tiles.csv
