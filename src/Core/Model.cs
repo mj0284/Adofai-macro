@@ -84,6 +84,8 @@ namespace TabeopMacro.Core
         public string Summary = "";
         public int WiperGroups;      // 그중 와이퍼로 뗀 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키)
         public int LoneThumbFixes;   // 엄지·손날이 손가락 없이 혼자 눌리려던 것을 손가락으로 바꾼 수 (3.0 사용자 규칙)
+        public int FingerGapFixes;   // 검지부터 이어지지 않던 손 동작을 고친 수 (3.0.12 사용자 규칙)
+        public int FingerGapLeft;    // 홀드 때문에 못 고친 동작 수
         public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
     }
 

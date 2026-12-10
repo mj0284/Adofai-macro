@@ -16,6 +16,7 @@ namespace TabeopMacro.Core
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
             Strikes.AssignKeys(plan.Notes, layout, o, plan); // 묶음마다 실제 키
             FixLoneThumbs(plan, layout, o);                  // 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (사용자 규칙 3.0)
+            FixFingerGaps(plan, layout, o);                  // 손 동작의 손가락은 검지부터 빈틈없이 (사용자 규칙 3.0.12)
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
             return plan;
@@ -53,6 +54,7 @@ namespace TabeopMacro.Core
             if (plan.ThumbStrikes + plan.PalmStrikes > 0) parts.Add("엄지 " + plan.ThumbStrikes + " · 손날 " + plan.PalmStrikes);
             if (plan.SyncedGroups > 0) parts.Add("레인 정렬 " + plan.SyncedGroups + "묶음" + (plan.WiperGroups > 0 ? " (와이퍼 " + plan.WiperGroups + ")" : ""));
             if (plan.LoneThumbFixes > 0) parts.Add("혼자 쓰던 엄지·손날 → 손가락 " + plan.LoneThumbFixes);
+            if (plan.FingerGapFixes > 0) parts.Add("검지부터 이어 고침 " + plan.FingerGapFixes + (plan.FingerGapLeft > 0 ? " (홀드로 못 고침 " + plan.FingerGapLeft + ")" : ""));
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
             if (plan.CapBroken > 0) parts.Add("손 속도 초과 " + plan.CapBroken);
             if (plan.Repairs > 0) parts.Add("키 부족 " + plan.Repairs);
@@ -567,6 +569,167 @@ namespace TabeopMacro.Core
                     }
                 }
                 lastDown[n.Slot] = n.Time;
+            }
+        }
+
+        // ---- 손가락은 검지부터 이어서 (3.0.12, 사용자 "어떠한 경우라도 검지를 안치고 중지를 친다거나 검지 치고 중지를 안치고 약지를 친다거나 하는 걸 없애줘") ----
+        // 한 손 동작 = 한 손이 반대 손에게 넘기기 전까지 이어 친 타격들 (오 중 → 오 검, 오 약중 → 오 검엄, 오 소약중 → 오 검엄엄 …).
+        //  그 손가락(검·중·약·소)은 검지부터 빈틈없이: 검 / 검중 / 검중약 / 검중약소. 엄지·손날은 따지지 않는다.
+        //  같은 순간(2ms 안)에 양손이 치면 두 손 동작 모두 이어진다 (양손 동타). 동작마다 노트 번호 목록을 돌려준다
+        public static List<List<int>> Motions(Plan plan, Layout layout)
+        {
+            List<Note> notes = plan.Notes;
+            var strikes = new List<int>();
+            for (int i = 0; i < plan.Strikes.Count; i++) if (plan.Strikes[i].Notes.Count > 0) strikes.Add(i);
+            strikes.Sort((x, y) => { int c = plan.Strikes[x].Time.CompareTo(plan.Strikes[y].Time); return c != 0 ? c : x.CompareTo(y); });
+            var res = new List<List<int>>();
+            var cur = new List<int>[2];
+            var lastT = new[] { double.NegativeInfinity, double.NegativeInfinity };
+            foreach (int si in strikes)
+            {
+                Strike s = plan.Strikes[si];
+                int h = s.Hand < 0 ? 0 : s.Hand, o = 1 - h;
+                // 반대 손이 이 손보다 나중에(2ms 넘게) 친 적이 있으면 이 손의 앞 동작은 끝났다
+                if (cur[h] != null && lastT[o] > lastT[h] + 0.002) { res.Add(cur[h]); cur[h] = null; }
+                if (cur[h] == null) cur[h] = new List<int>();
+                foreach (int i in s.Notes) if (notes[i].Slot >= 0) cur[h].Add(i);
+                lastT[h] = Math.Max(lastT[h], s.Time);
+            }
+            for (int h = 0; h < 2; h++) if (cur[h] != null) res.Add(cur[h]);
+            res.RemoveAll(m => m.Count == 0);
+            return res;
+        }
+
+        // 누름마다: 그 손이 그 순간 앞뒤로 한 손가락 회복(FingerSec) 안에 친 손가락 · 같은 손 동작(Motions)의 손가락 · 홀드로 누르고 있는
+        //  손가락을 함께 본다. 이 누름 손가락보다 안쪽 손가락이 하나라도 빠졌으면(중인데 검이 없음 / 약인데 중이 없음) 가장 안쪽 빠진 손가락으로
+        //  옮긴다 (그 손가락은 그 시간 안에 안 썼으니 한 손가락 빠른 재입력이 새로 생기지 않는다). 엄지·손날은 그대로.
+        //  예: 4구간 머리 중지만 치고 꼬리를 반대 손이 가져감 → 검지, 혼자인 중약 동타 → 검중, 검 → 약 → 검중
+        static void FixFingerGaps(Plan plan, Layout layout, FingerOptions o)
+        {
+            List<Note> notes = plan.Notes;
+            var ctx = new GapContext(plan, layout, o);
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool changed = false;
+                foreach (int i in ctx.Order)
+                {
+                    int g = ctx.Missing(i);
+                    if (g < 0) continue;
+                    int h = layout.Hand[notes[i].Slot], target = layout.SlotOf[h, g];
+                    if (target < 0 || ctx.Blocked(i, target)) continue;
+                    int oldRole = (int)layout.Roles[notes[i].Slot];
+                    ctx.Move(i, target);
+                    // 타법 이름의 손가락도 바꾼다 (같은 타격 음들)
+                    string from = Patterns.RoleName((Role)oldRole), to = Patterns.RoleName((Role)g);
+                    if (notes[i].Strike >= 0)
+                        foreach (int j in plan.Strikes[notes[i].Strike].Notes)
+                        {
+                            int at = notes[j].Label.IndexOf(from, StringComparison.Ordinal);
+                            if (at >= 0) notes[j].Label = notes[j].Label.Substring(0, at) + to + notes[j].Label.Substring(at + from.Length);
+                        }
+                    plan.FingerGapFixes++;
+                    changed = true;
+                }
+                if (!changed) break;
+            }
+            foreach (int i in ctx.Order) if (ctx.Missing(i) >= 0) plan.FingerGapLeft++;
+        }
+
+        // 검지부터 안 이어진 누름들 (테스트·Sim 검사용, FixFingerGaps와 같은 기준)
+        public static List<int> GapPresses(Plan plan, Layout layout, FingerOptions o)
+        {
+            var ctx = new GapContext(plan, layout, o);
+            var res = new List<int>();
+            foreach (int i in ctx.Order) if (ctx.Missing(i) >= 0) res.Add(i);
+            return res;
+        }
+
+        sealed class GapContext
+        {
+            readonly Plan plan;
+            readonly Layout layout;
+            readonly List<Note> notes;
+            readonly double win;
+            public readonly List<int> Order = new List<int>();          // 손가락 누름, 누르는 시각 순
+            readonly List<int>[] byHand = { new List<int>(), new List<int>() };
+            readonly double[][] handTimes = new double[2][];
+            readonly int[] motionOf;
+            readonly int[][] motionCount;                                  // 동작마다 손가락별 누름 수
+            readonly List<int> holds = new List<int>();
+
+            public GapContext(Plan p, Layout l, FingerOptions o)
+            {
+                plan = p; layout = l; notes = p.Notes; win = o.FingerSec;
+                for (int i = 0; i < notes.Count; i++)
+                {
+                    if (notes[i].Slot < 0) continue;
+                    if (notes[i].IsHold) holds.Add(i);
+                    if ((int)l.Roles[notes[i].Slot] < 4) Order.Add(i);
+                }
+                Order.Sort((x, y) => { int c = T(x).CompareTo(T(y)); return c != 0 ? c : x.CompareTo(y); });
+                foreach (int i in Order) byHand[l.Hand[notes[i].Slot]].Add(i);
+                for (int h = 0; h < 2; h++) { handTimes[h] = new double[byHand[h].Count]; for (int k = 0; k < byHand[h].Count; k++) handTimes[h][k] = T(byHand[h][k]); }
+                List<List<int>> motions = Motions(p, l);
+                motionOf = new int[notes.Count];
+                for (int i = 0; i < motionOf.Length; i++) motionOf[i] = -1;
+                motionCount = new int[motions.Count][];
+                for (int m = 0; m < motions.Count; m++)
+                {
+                    motionCount[m] = new int[4];
+                    foreach (int i in motions[m]) { motionOf[i] = m; int r = (int)l.Roles[notes[i].Slot]; if (r < 4) motionCount[m][r]++; }
+                }
+            }
+
+            // 누르는 시각: 타격 시각 (Press는 BuildEvents가 정하므로 그 전에는 타격 시각을 쓴다)
+            double T(int i) { Note n = notes[i]; return n.Strike >= 0 && n.Strike < plan.Strikes.Count ? plan.Strikes[n.Strike].Time : n.Time; }
+
+            int Lower(double[] a, double x) { int lo = 0, hi = a.Length; while (lo < hi) { int mid = (lo + hi) / 2; if (a[mid] < x) lo = mid + 1; else hi = mid; } return lo; }
+
+            // 이 누름 둘레의 같은 손 손가락 (회복 창 · 같은 동작 · 홀드)
+            int Mask(int i)
+            {
+                Note n = notes[i];
+                int h = layout.Hand[n.Slot], mask = 0;
+                double t = T(i);
+                List<int> hl = byHand[h];
+                for (int k = Lower(handTimes[h], t - win - 1e-9); k < hl.Count && handTimes[h][k] <= t + win + 1e-9; k++)
+                    mask |= 1 << (int)layout.Roles[notes[hl[k]].Slot];
+                int m = motionOf[i];
+                if (m >= 0) for (int r = 0; r < 4; r++) if (motionCount[m][r] > 0) mask |= 1 << r;
+                foreach (int j in holds)
+                {
+                    Note x = notes[j];
+                    int r = (int)layout.Roles[x.Slot];
+                    if (j != i && r < 4 && layout.Hand[x.Slot] == h && T(j) < t - 1e-6 && t < x.Release - 1e-6) mask |= 1 << r;
+                }
+                return mask & 15;
+            }
+
+            // 이 누름 손가락보다 안쪽인데 빠진 가장 안쪽 손가락 (없으면 -1)
+            public int Missing(int i)
+            {
+                int f = (int)layout.Roles[notes[i].Slot];
+                if (f <= 0 || f >= 4) return -1;
+                int mask = Mask(i);
+                for (int g = 0; g < f; g++) if ((mask & (1 << g)) == 0) return g;
+                return -1;
+            }
+
+            // 그 키로 옮길 수 없음: 같은 타격이 이미 그 키를 쓰거나, 그 순간 홀드로 누르고 있음
+            public bool Blocked(int i, int target)
+            {
+                Note n = notes[i];
+                if (n.Strike >= 0) foreach (int j in plan.Strikes[n.Strike].Notes) if (j != i && notes[j].Slot == target) return true;
+                foreach (int j in holds)
+                    if (j != i && notes[j].Slot == target && T(j) < T(i) + 1e-4 && T(i) < notes[j].Release + 0.002) return true;
+                return false;
+            }
+
+            public void Move(int i, int target)
+            {
+                int m = motionOf[i], before = (int)layout.Roles[notes[i].Slot], after = (int)layout.Roles[target];
+                if (m >= 0) { motionCount[m][before]--; motionCount[m][after]++; }
+                notes[i].Slot = target;
             }
         }
 

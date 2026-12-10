@@ -48,6 +48,10 @@ static class Test
         }
         Check(downs == expectedNotes, name + " downs " + downs);
         Check(down.All(d => !d), name + " stuck key");
+        // 3.0.12 사용자 "어떠한 경우라도 검지를 안치고 중지를 친다거나 검지 치고 중지를 안치고 약지를 친다거나 하는 걸 없애줘":
+        //  한 손 동작의 손가락은 검지부터 빈틈없이 (홀드 때문에 못 고친 것만 빼고)
+        var gapP = Planner.GapPresses(p, L, o);
+        Check(gapP.Count <= p.FingerGapLeft, name + " 검지부터 안 이어진 누름 " + gapP.Count + (gapP.Count > 0 ? ": " + L.Label[p.Notes[gapP[0]].Slot] + " " + p.Notes[gapP[0]].Label + " t=" + p.Notes[gapP[0]].Time.ToString("F3") : ""));
         foreach (var n in p.Notes) Check(n.Slot >= 0, name + " unassigned");
 
         double E = o.EffectiveErrorSec;

@@ -65,6 +65,13 @@ static class Sim { static void Main(string[] a) {
       && ((x.Strike >= 0 && y.Strike == x.Strike) || (x.RollId >= 0 && y.RollId == x.RollId) || (x.Group >= 0 && y.Group == x.Group)));
     if (!ok) { if (lone < 3) Console.WriteLine("  혼자 눌린 엄지·손날: 타일 " + x.Tile + " " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + L.Label[x.Slot] + " " + x.Label); lone++; } }
   Console.WriteLine("혼자 눌린 엄지·손날 " + lone);
+  // 검지부터 안 이어진 손 동작 (3.0.12 사용자 규칙: 중만 · 중약 · 검약 같은 동작이 없어야 함)
+  { int gapN = 0; var why = new Dictionary<string, int>();
+    foreach (int gi in Planner.GapPresses(p, L, o)) { gapN++;
+      var x = n[gi]; string fs = "검중약소"[(int)L.Roles[x.Slot]].ToString();
+      string k = fs + " · " + x.Label.Split('·')[0].Trim(); why[k] = (why.ContainsKey(k) ? why[k] : 0) + 1;
+      if (gapN <= 4) Console.WriteLine("  검지부터 안 이어진 동작: 타일 " + x.Tile + " " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + (L.Hand[x.Slot] == 0 ? "왼" : "오") + " " + fs + " " + x.Label); }
+    Console.WriteLine("검지부터 안 이어진 동작 " + gapN + (gapN > 0 ? " (" + string.Join(", ", why.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key + " " + kv.Value)) + ")" : "")); }
   var upAt = new double[n.Count]; foreach (var e in p.Events) if (!e.Down) upAt[e.Note] = e.Time;
   if (a.Length > 3) { int t0 = int.Parse(a[2]), t1 = int.Parse(a[3]);
     for (int i = 0; i < n.Count; i++) { var x = n[i]; if (x.Tile < t0 || x.Tile > t1) continue;
