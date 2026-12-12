@@ -1,7 +1,7 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.17).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.18).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
 GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 요청으로 공개 — 커밋 작성자는 GitHub noreply 주소만, 파일에 PC 사용자 이름·개인 경로를 쓰지 말고 `%USERPROFILE%`로). 버전을 올리면 커밋·푸시하고 **GitHub 릴리스로도 올린다** (2026-12-08 사용자 "저장소에 릴리스로 올리는거 아니었나", 3.0.7부터).
@@ -66,6 +66,14 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
   타법을 더 고치면 피할 수 있는 곳이 많아 알리기만 (Sim "16키 넘음" 줄). 맵 171개(4키기반) 중 막히는 맵: HELLO (BPM) 2026 · REX Final · 777 Remix · QuomodocunquizE scam
   4개(16K LIMIT 포함) · Lost Requiem · REX 3 · Operation Zenithfall · Hello 2025 · Feeling 등 14개. 발키를 넣으면 이 판정을 다시 본다.
   3.0.16 (떨기, 큰 덩어리 나누기) 뒤 막히는 맵: 2키기반 7 · 4키기반 8 (777 Remix 2개 · Feeling · HELLO (BPM) 2026 · Hello 2025 2개 · Lost Requiem, 4키기반은 + REX full album 하나).
+- **키 제한 (채보 KeyLimiter 이벤트, 3.0.18)** (사용자 "키제한이 있으면 그 키를 초과하면 입력이 무시돼 정해진 키 안에서 타법을 짜야해", 발키보다 먼저):
+  키 수별 키 = 2 양손 검지 · 3 +오른손 중지 · 4 양손 검중 · 5 왼 검중 + 오 검중약 · 6 양손 검중약 · 8 양손 검중약소 · 10 +엄지1 · 12 +엄지2 · 16 전부
+  (사용자 표, `Layout.LimitAllows`/`Limited`). 사용자가 정하지 않은 7·9·11·13~15는 그보다 작은 정한 수로 ("7은 거의없어, 9도, 13 15도" — 맵 폴더엔 4·10·12·16만).
+  PACL2 (`PACL2.dll` `KeyLimitStateManager`): 이벤트 타일에서 허용 키 목록을 비우고 한도 N, 그 뒤 처음 누른 서로 다른 키 N개만 받는다 (exceedBehaviour Ignore = 무시,
+  다른 값은 죽음). Atohs는 `KeyLimiter` 모드가 필요(설치 안 됨), CROWN은 PACL2. 매크로는 레벨 파일(`ADOBase.levelPath`)에서 이벤트를 정규식으로 읽어
+  (`KeyLimits.FromLevelText/Apply`, `TileData.KeyLimit`) 모드와 상관없이 맞춘다. `Planner.Build`가 한도가 같은 음 구간마다 줄인 배치로 따로 계획해 이어 붙이고
+  (`BuildLimited`, 슬롯은 원래 배치 번호로, 경계에서 아직 누르고 있는 같은 키는 다시 누르기 전에 뗌), 한도가 바뀌는 바로 그 타일은 앞뒤 중 적은 쪽.
+  Parse는 키 제한이 있으면 csv 7·8칸(다중탭 1, 키 제한)을 쓰고 Sim이 8칸을 읽는다. last_tiles.csv도 8칸. 테스트 `ThreeZeroEighteenTests`.
 - **CROWN(QuomodocunquizE scam 16K LIMIT) = 지퍼 세계 최초 클리어 영상** (3.0.16, 사용자 "이영상이 CROWN치는 영상인데 이타법대로 하면돼",
   https://youtu.be/vq6QxGGrzKU, 데이터 `tools/jipper/crown_presses.txt`, 영상 = 맵 + 2.278초). 16키 안에 들게 고친 것:
   5ms 안으로 이어지는 촘촘한 줄이 동타 폭(35ms)을 넘으면(16음 · 70ms 안) 그 줄만 한 덩어리 (`Fingering.Units`, 3.1ms 15음 = 한 손 8 + 반대 손 7, 지퍼와 같음),

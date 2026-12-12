@@ -20,6 +20,7 @@ namespace TabeopMacro.Game
         static Func<object, double> condSongPos, condBpm;
         static Func<bool> rdcAuto;
         static Func<object> multitap;
+        static Func<object> levelPath;               // ADOBase.levelPath (지금 레벨 파일 경로, 키 제한 읽기 3.0.18)
         static Func<object, object> ctrlCurrFloor;   // scrController.currFloor (행성이 지금 있는 타일)
         static Func<object, int> fSeqId;             // scrFloor.seqID (타일 번호)
         static Func<int> checkpointNum;              // GCS.checkpointNum (체크포인트 시작 타일)
@@ -81,6 +82,8 @@ namespace TabeopMacro.Game
                 fSeqId = Getter<int>(floorType, null, "seqID");
                 Type tGCS = game.GetType("GCS");
                 if (tGCS != null) checkpointNum = StaticGetter<int>(tGCS, null, "checkpointNum", "_checkpointNum");
+                Type tADOBase = game.GetType("ADOBase");
+                if (tADOBase != null) levelPath = StaticGetter<object>(tADOBase, null, "levelPath");
 
                 if (missing.Count > 0) { Error = "게임에서 못 찾은 멤버: " + string.Join(", ", missing.ToArray()); return; }
                 Ready = true;
@@ -96,6 +99,12 @@ namespace TabeopMacro.Game
         // ---- 읽기 ----
 
         public static object Controller() { return controller(); }
+        // 지금 레벨 파일 경로 (모르면 null)
+        public static string LevelPath()
+        {
+            if (levelPath == null) return null;
+            try { object v = levelPath(); return v as string; } catch { return null; }
+        }
         public static object Conductor() { return conductor(); }
 
         public static string State(object ctrl)

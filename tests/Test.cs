@@ -2118,6 +2118,44 @@ static class Test
         }
     }
 
+    static void ThreeZeroEighteenTests()
+    {
+        Console.WriteLine("\n[3.0.18: 키 제한 (채보 KeyLimiter) — 구간마다 정해진 키 안에서]");
+        // 1. 키 수별 배치 (사용자 표): 2 양손 검지 · 3 +오른손 중지 · 4 양손 검중 · 5 왼 검중 + 오 검중약 · 6 양손 검중약 · 8 양손 4손가락 · 10 +엄지1 · 12 +엄지2 · 16 전부
+        Func<int, string> roles = n => string.Join(" ", Enumerable.Range(0, L.Limited(n).Count).Select(s => (L.Limited(n).Hand[s] == 0 ? "왼" : "오") + Patterns.RoleName(L.Limited(n).Roles[s])).OrderBy(x => x));
+        var want = new Dictionary<int, int> { { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 }, { 6, 6 }, { 7, 6 }, { 8, 8 }, { 9, 8 }, { 10, 10 }, { 11, 10 }, { 12, 12 }, { 14, 12 }, { 16, 16 } };
+        foreach (var kv in want) Check(L.Limited(kv.Key).Count == kv.Value, kv.Key + "키 제한 = " + kv.Value + "키: " + roles(kv.Key));
+        Check(L.Limited(3).Hand.Count(h => h == 1) == 2 && L.Limited(5).Hand.Count(h => h == 1) == 3, "3·5키는 오른손(주손)이 하나 더: " + roles(3) + " / " + roles(5));
+        Check(L.Limited(10).Roles.Count(r => r == Role.Thumb1) == 2 && !L.Limited(10).Roles.Any(r => r == Role.Palm1 || r == Role.Palm2 || r == Role.Thumb2), "10키 = 손가락 8 + 엄지1 둘: " + roles(10));
+        Console.WriteLine("  4키: " + roles(4) + " · 5키: " + roles(5) + " · 10키: " + roles(10));
+        // 2. Atohs처럼 중간에 제한이 바뀌는 맵: 10키 → 4키 → 12키, 구간마다 허용된 키만, 같은 키 겹쳐 누르기 없음
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four); o.TrembleBpm = 1300;
+            var tl = Stream(900, 160).ToArray();
+            for (int i = 0; i < tl.Length; i++) tl[i].KeyLimit = i < 50 ? 10 : i < 110 ? 4 : 12;
+            var p = Planner.Build(tl, 1.0, false, L, o);
+            Validate(p, tl.Length - 1, o, "keylimit " + four);
+            bool ok = true; var used = new Dictionary<int, HashSet<int>>();
+            foreach (Note x in p.Notes)
+            {
+                int lim = Math.Min(tl[x.Tile].KeyLimit, x.Tile > 0 ? tl[x.Tile - 1].KeyLimit : 99);
+                ok &= Layout.LimitAllows(lim, L.Hand[x.Slot], L.Roles[x.Slot]);
+                if (!used.ContainsKey(lim)) used[lim] = new HashSet<int>();
+                used[lim].Add(x.Slot);
+            }
+            foreach (var kv in used) ok &= kv.Value.Count <= kv.Key;
+            var open = new HashSet<int>(); bool alt = true;
+            foreach (KeyEvent e in p.Events) { if (e.Down) { alt &= !open.Contains(e.Slot); open.Add(e.Slot); } else open.Remove(e.Slot); }
+            Check(ok && alt && p.KeyLimitInfo.Contains("4키"), "키 제한 구간마다 허용된 키만 · 겹쳐 누르기 없음 " + (four ? "4키기반" : "2키기반") + ": " + p.KeyLimitInfo
+                + " | " + string.Join(", ", used.OrderBy(kv => kv.Key).Select(kv => kv.Key + "키 구간 " + kv.Value.Count + "개")));
+            Console.WriteLine("  " + (four ? "4키기반" : "2키기반") + ": " + p.KeyLimitInfo + " | " + string.Join(", ", used.OrderBy(kv => kv.Key).Select(kv => kv.Key + "키 구간 " + kv.Value.Count + "개")));
+        }
+        // 3. 레벨 글에서 KeyLimiter 이벤트 읽기
+        var evs = KeyLimits.FromLevelText("{\"actions\": [ { \"floor\": 429, \"eventType\": \"KeyLimiter\", \"enabled\": true, \"limit\": 4, \"exceedBehaviour\": \"Ignore\" },\n { \"floor\": 1, \"eventType\": \"KeyLimiter\", \"enabled\": true, \"limit\": 10 }, { \"floor\": 900, \"eventType\": \"KeyLimiter\", \"enabled\": false, \"limit\": 4 } ]}");
+        Check(evs.Count == 3 && evs[0].Floor == 1 && evs[0].Limit == 10 && evs[1].Limit == 4 && evs[2].Limit == 0, "KeyLimiter 이벤트 읽기: " + string.Join(", ", evs.Select(e => e.Floor + ":" + e.Limit)));
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2269,6 +2307,7 @@ static class Test
         ThreeZeroFifteenTests();
         ThreeZeroSixteenTests();
         ThreeZeroSeventeenTests();
+        ThreeZeroEighteenTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

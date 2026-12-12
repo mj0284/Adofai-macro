@@ -13,6 +13,7 @@ namespace TabeopMacro.Core
         public bool Auto;          // 자동 타일
         public double Bpm;         // 이 타일에서 출발할 때의 곡 BPM (기본 BPM × 타일 속도). 모르면 0
         public double SongBpm;     // 레벨의 기본 BPM (음악 박자). 있으면 타일 BPM을 2배·절반으로 이 근처에 맞춰 박자를 센다. 모르면 0
+        public int KeyLimit;       // 이 타일 입력에 걸린 키 제한 (채보의 KeyLimiter 이벤트, 3.0.18). 0이면 제한 없음
     }
 
     // 실제로 키를 한 번 눌러야 하는 입력
@@ -101,6 +102,7 @@ namespace TabeopMacro.Core
         public bool NeedsMoreKeys { get { return BeyondTotal > 0; } }
         public int FingerGapLeft;    // 홀드 때문에 못 고친 동작 수
         public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
+        public string KeyLimitInfo = "";  // 키 제한 구간 (3.0.18): 예 "10키 0:00~0:20 · 4키 0:20~0:35". 없으면 빈 문자열
     }
 
     // 롤 방식. 3.0부터 밖안만 남겼다 (사용자: 밖안을 완벽하게 만든 뒤에 다른 타법을 만든다).

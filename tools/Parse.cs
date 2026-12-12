@@ -168,6 +168,7 @@ static class Parse
         var ev = new Dictionary<int, List<Dictionary<string, object>>>();
         object ao;
         int freeRoam = 0, threeAt = 0;
+        var keyLimits = new List<KeyValuePair<int, int>>();
         if (root.TryGetValue("actions", out ao) && ao is List<object>)
             foreach (object x in (List<object>)ao)
             {
@@ -175,6 +176,14 @@ static class Parse
                 if (e == null) continue;
                 string type = Text(e, "eventType");
                 if (type == "FreeRoam") freeRoam++;
+                if (type == "KeyLimiter")
+                {
+                    // 키 제한 (3.0.18): 그 층부터 키 N개만 (enabled가 false면 끔)
+                    string en = Text(e, "enabled");
+                    bool on = en == null || en == "" || en == "True" || en == "true" || en == "Enabled";
+                    int lim = (int)Num(e, "limit", 0);
+                    keyLimits.Add(new KeyValuePair<int, int>((int)Num(e, "floor", -1), on && lim > 0 ? lim : 0));
+                }
                 if (type != "Twirl" && type != "SetSpeed" && type != "Pause" && type != "Hold" && type != "AutoPlayTiles" && type != "MultiPlanet") continue;
                 int floor = (int)Num(e, "floor", -1);
                 List<Dictionary<string, object>> list;
@@ -259,9 +268,29 @@ static class Parse
             times.Add(times[times.Count - 1] + sec);
         }
 
+        // 키 제한: 타일마다 걸린 한도 (층 순서, 같은 층은 파일 순서)
+        var kl = new int[n + 1];
+        {
+            var sortedKl = new List<KeyValuePair<int, int>>(keyLimits);
+            var order = new List<int>(); for (int q = 0; q < sortedKl.Count; q++) order.Add(q);
+            order.Sort((x, y) => { int c = sortedKl[x].Key.CompareTo(sortedKl[y].Key); return c != 0 ? c : x.CompareTo(y); });
+            int cur = 0, k2 = 0;
+            for (int i = 0; i <= n; i++)
+            {
+                while (k2 < order.Count && sortedKl[order[k2]].Key <= i) { cur = sortedKl[order[k2]].Value; k2++; }
+                kl[i] = cur;
+            }
+        }
         using (var f = new StreamWriter(a[1]))
             for (int i = 0; i <= n; i++)
-                f.WriteLine(times[i].ToString("F9", ci) + "," + (i < n && ang[i] == 999 ? 1 : 0) + "," + bpms[i].ToString("F6", ci) + "," + holds[i] + "," + (autos[i] ? 1 : 0) + "," + songBpm.ToString("F6", ci));
+                f.WriteLine(times[i].ToString("F9", ci) + "," + (i < n && ang[i] == 999 ? 1 : 0) + "," + bpms[i].ToString("F6", ci) + "," + holds[i] + "," + (autos[i] ? 1 : 0) + "," + songBpm.ToString("F6", ci)
+                    + (keyLimits.Count > 0 ? ",1," + kl[i] : ""));
+        if (keyLimits.Count > 0)
+        {
+            var parts = new List<string>();
+            foreach (var kv in keyLimits) parts.Add("층 " + kv.Key + ": " + (kv.Value > 0 ? kv.Value + "키" : "끔"));
+            Console.WriteLine("키 제한 " + string.Join(", ", parts.ToArray()));
+        }
         Console.WriteLine("tiles " + (n + 1) + " length " + times[n].ToString("F1", ci) + "s angleOffset!=0 " + offs + " midspins " + mids
             + (threeAt > 0 ? " threePlanets " + threeAt : "") + (freeRoam > 0 ? " FreeRoam " + freeRoam + "(모름)" : "")
             + (unknownChars > 0 ? " 모르는 pathData 글자 " + unknownChars : ""));

@@ -195,6 +195,7 @@ namespace TabeopMacro.Game
 
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 TileData[] tiles = GameBridge.ReadTiles(floors, cond);
+                ApplyKeyLimits(tiles);
                 FingerOptions options = s.ToOptions();
                 if (chatter > 0) options.RepressSec = (chatter + 1) / 1000.0;
                 plan = Planner.Build(tiles, pitch, GameBridge.MultitapHitOnce(), l, options);
@@ -209,7 +210,7 @@ namespace TabeopMacro.Game
                 if (plan.NeedsMoreKeys)
                 {
                     Note f = plan.BeyondFirst >= 0 ? plan.Notes[plan.BeyondFirst] : null;
-                    MoreKeysWarning = "더 많은 키가 필요한 맵: 16키로도 손속을 못 지키는 입력 " + plan.BeyondTotal + "개"
+                    MoreKeysWarning = "더 많은 키가 필요한 맵: " + (plan.KeyLimitInfo.Length > 0 ? "키 제한 안에서" : "16키로도") + " 손속을 못 지키는 입력 " + plan.BeyondTotal + "개"
                         + (f != null ? " (처음: 타일 " + f.Tile + ", " + TimeSpan.FromSeconds(f.Time).ToString(@"m\:ss\.fff") + ")" : "")
                         + " · 이 맵은 재생하지 않음";
                     Main.Log("⚠ " + MoreKeysWarning + " · 손 속도 초과 " + plan.BeyondCap + ", 한 동작 안 재입력 " + plan.BeyondRound
@@ -228,6 +229,24 @@ namespace TabeopMacro.Game
             return true;
         }
 
+        // 채보의 키 제한 (3.0.18): 레벨 파일에서 KeyLimiter 이벤트를 읽어 타일마다 한도를 붙인다 (PACL2·KeyLimiter 모드가 없어도)
+        static void ApplyKeyLimits(TileData[] tiles)
+        {
+            string path = GameBridge.LevelPath();
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return;
+            try
+            {
+                string text = System.IO.File.ReadAllText(path, System.Text.Encoding.UTF8);
+                System.Collections.Generic.List<KeyLimits.LimitEvent> evs = KeyLimits.FromLevelText(text);
+                if (evs.Count == 0) return;
+                KeyLimits.Apply(tiles, evs);
+                var parts = new System.Collections.Generic.List<string>();
+                foreach (KeyLimits.LimitEvent e in evs) parts.Add("타일 " + e.Floor + ": " + (e.Limit > 0 ? e.Limit + "키" : "끔"));
+                Main.Log("키 제한: " + string.Join(", ", parts.ToArray()));
+            }
+            catch (Exception e) { Main.Log("키 제한 읽기 실패: " + e.Message); }
+        }
+
         // 게임이 준 타일을 그대로 last_tiles.csv로 남긴다 (3.0.9). Parse.exe 출력과 같은 칸 + 다중탭 수:
         // Sim.exe last_tiles.csv events.csv 로 게임 안 계획을 그대로 다시 만들어 tufreplay.py check에 쓴다
         static void SaveTiles(TileData[] tiles)
@@ -239,7 +258,7 @@ namespace TabeopMacro.Game
                 foreach (TileData t in tiles)
                     sb.Append(t.EntryTime.ToString("F9", ci)).Append(',').Append(t.MidSpin ? 1 : 0).Append(',').Append(t.Bpm.ToString("F6", ci))
                       .Append(',').Append(t.HoldLength).Append(',').Append(t.Auto ? 1 : 0).Append(',').Append(t.SongBpm.ToString("F6", ci))
-                      .Append(',').Append(t.TapsNeeded).AppendLine();
+                      .Append(',').Append(t.TapsNeeded).Append(',').Append(t.KeyLimit).AppendLine();
                 System.IO.File.WriteAllText(System.IO.Path.Combine(Main.ModPath, "last_tiles.csv"), sb.ToString());
             }
             catch (Exception e) { Main.Log("last_tiles.csv 저장 실패: " + e.Message); }

@@ -197,21 +197,61 @@ namespace TabeopMacro.Core
                 if (i < limitFinger && !l.AddKey(rk[i], 1, (Role)i, used, ref error)) return null;
             if (palms) for (int i = 0; i < rp.Length; i++) if (!l.AddKey(rp[i], 1, (Role)(6 + i), used, ref error)) return null;
 
+            l.Finish();
+            if (l.Inner[0].Count + l.Inner[1].Count == 0) { error = "손가락 키가 하나도 없음"; return null; }
+            return l;
+        }
+
+        void Finish()
+        {
             for (int h = 0; h < 2; h++)
             {
                 for (int r = 0; r < 8; r++)
                 {
-                    int s = l.SlotOf[h, r];
+                    int s = SlotOf[h, r];
                     if (s < 0) continue;
-                    l.ByPriority[h].Add(s);
-                    if (r < 4) l.Inner[h].Add(s);
-                    else if (r < 6) l.Thumbs[h].Add(s);
-                    else l.Palms[h].Add(s);
+                    ByPriority[h].Add(s);
+                    if (r < 4) Inner[h].Add(s);
+                    else if (r < 6) Thumbs[h].Add(s);
+                    else Palms[h].Add(s);
                 }
-                l.Thumb[h] = l.Thumbs[h].Count > 0 ? l.Thumbs[h][0] : -1;
+                Thumb[h] = Thumbs[h].Count > 0 ? Thumbs[h][0] : -1;
             }
-            if (l.Inner[0].Count + l.Inner[1].Count == 0) { error = "손가락 키가 하나도 없음"; return null; }
-            return l;
+        }
+
+        // 키 제한 (3.0.18, 사용자 "키제한이 있으면 그 키를 초과하면 입력이 무시돼 정해진 키 안에서 타법을 짜야해"):
+        //  키 수 n에 쓰는 역할 — 2 양손 검지 · 3 + 오른손(주손) 중지 · 4 양손 검중 · 5 왼 검중 + 오 검중약 · 6 양손 검중약 ·
+        //  8 양손 검중약소 · 10 + 엄지1 · 12 + 엄지2 · 16 전부. 사용자가 정하지 않은 수(7·9·11·13~15)는 그보다 작은 정한 수로 (덜 써야 안전).
+        public static bool LimitAllows(int n, int hand, Role r)
+        {
+            int ri = (int)r;
+            if (n >= 16) return true;
+            if (n <= 1) return hand == 1 && r == Role.Index;
+            if (n == 2) return r == Role.Index;
+            if (n == 3) return r == Role.Index || (hand == 1 && r == Role.Middle);
+            if (n == 4) return ri <= (int)Role.Middle;
+            if (n == 5) return ri <= (int)Role.Middle || (hand == 1 && r == Role.Ring);
+            if (n <= 7) return ri <= (int)Role.Ring;
+            if (n <= 9) return ri <= (int)Role.Pinky;
+            if (n <= 11) return ri <= (int)Role.Thumb1;
+            return ri <= (int)Role.Thumb2;
+        }
+
+        // 키 n개만 쓰는 배치 (같은 키·같은 역할에서 위 표에 든 것만). n이 이 배치 키 수 이상이면 그대로
+        public Layout Limited(int n)
+        {
+            if (n >= Count) return this;
+            var l = new Layout();
+            for (int h = 0; h < 2; h++) for (int r = 0; r < 8; r++) l.SlotOf[h, r] = -1;
+            for (int s = 0; s < Count; s++)
+            {
+                if (!LimitAllows(n, Hand[s], Roles[s])) continue;
+                int slot = l.Vk.Count;
+                l.Vk.Add(Vk[s]); l.Hand.Add(Hand[s]); l.Roles.Add(Roles[s]); l.Label.Add(Label[s]);
+                l.SlotOf[Hand[s], (int)Roles[s]] = slot;
+            }
+            l.Finish();
+            return l.Inner[0].Count + l.Inner[1].Count > 0 ? l : this;
         }
 
         static string[] Split(string s)

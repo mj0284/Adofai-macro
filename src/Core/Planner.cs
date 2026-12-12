@@ -7,10 +7,31 @@ namespace TabeopMacro.Core
     {
         public static Plan Build(TileData[] tiles, double pitch, bool multitapHitOnce, Layout layout, FingerOptions o)
         {
+            var times = new double[tiles.Length];
+            for (int i = 0; i < tiles.Length; i++) times[i] = tiles[i].EntryTime / pitch;
+            List<Note> notes = PressBuilder.Build(tiles, pitch, multitapHitOnce);
+            // 키 제한 (3.0.18): 음마다 쓸 수 있는 키 수. 제한이 바뀌는 바로 그 타일은 앞뒤 중 적은 쪽 (바뀌는 순간 무시되지 않게)
+            var lim = new int[notes.Count];
+            bool any = false;
+            for (int i = 0; i < notes.Count; i++)
+            {
+                int t = notes[i].Tile;
+                int here = LimitAt(tiles, t), before = t > 0 ? LimitAt(tiles, t - 1) : here;
+                lim[i] = Math.Min(Math.Min(here, before), layout.Count);
+                if (lim[i] < layout.Count) any = true;
+            }
+            if (!any) return Pipeline(notes, times, layout, o);
+            return BuildLimited(notes, times, lim, layout, o);
+        }
+
+        static int LimitAt(TileData[] tiles, int t) { return t >= 0 && t < tiles.Length && tiles[t].KeyLimit > 0 ? tiles[t].KeyLimit : int.MaxValue; }
+
+        // 계획 파이프라인 (음 목록 하나를 한 배치로)
+        static Plan Pipeline(List<Note> notes, double[] tileTimes, Layout layout, FingerOptions o)
+        {
             var plan = new Plan();
-            plan.TileTimes = new double[tiles.Length];
-            for (int i = 0; i < tiles.Length; i++) plan.TileTimes[i] = tiles[i].EntryTime / pitch;
-            plan.Notes = PressBuilder.Build(tiles, pitch, multitapHitOnce);
+            plan.TileTimes = tileTimes;
+            plan.Notes = notes;
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)
             Fingering.ChordAfterSweep(plan.Notes, layout, o, plan); // 한 손이 쓸고 난 바로 뒤 동타는 반대 손 (사용자 규칙 3.0.14)
@@ -28,6 +49,121 @@ namespace TabeopMacro.Core
             Summarize(plan);
             CountBeyondKeys(plan, layout, o);
             return plan;
+        }
+
+        // 키 제한 구간마다 그 키 수의 배치로 따로 계획하고 이어 붙인다 (3.0.18). 슬롯은 원래 배치 번호로 바꾼다
+        static readonly HashSet<string> DerivedCounts = new HashSet<string> { "Simul", "MaxStrike", "MaxRounds", "ThumbStrikes", "PalmStrikes", "BeyondCap", "BeyondRound", "BeyondRepress", "BeyondFirst" };
+        static Plan BuildLimited(List<Note> notes, double[] tileTimes, int[] lim, Layout full, FingerOptions o)
+        {
+            var merged = new Plan();
+            merged.TileTimes = tileTimes;
+            var events = new List<KeyEvent>();
+            var info = new List<string>();
+            var fields = typeof(Plan).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            int a = 0;
+            while (a < notes.Count)
+            {
+                int b = a;
+                while (b + 1 < notes.Count && lim[b + 1] == lim[a]) b++;
+                Layout sl = full.Limited(lim[a]);
+                Plan part = Pipeline(notes.GetRange(a, b - a + 1), tileTimes, sl, o);
+                var map = new int[sl.Count];
+                for (int s = 0; s < sl.Count; s++) map[s] = full.Vk.IndexOf(sl.Vk[s]);
+                int noteOff = merged.Notes.Count, strikeOff = merged.Strikes.Count;
+                foreach (Note x in part.Notes)
+                {
+                    if (x.Slot >= 0) x.Slot = map[x.Slot];
+                    if (x.Proposed >= 0) x.Proposed = map[x.Proposed];
+                    if (x.Strike >= 0) x.Strike += strikeOff;
+                    merged.Notes.Add(x);
+                }
+                foreach (Strike st in part.Strikes)
+                {
+                    for (int q = 0; q < st.Notes.Count; q++) st.Notes[q] += noteOff;
+                    merged.Strikes.Add(st);
+                }
+                foreach (KeyEvent e in part.Events)
+                    events.Add(new KeyEvent { Time = e.Time, Slot = map[e.Slot], Down = e.Down, Note = e.Note >= 0 ? e.Note + noteOff : e.Note });
+                foreach (var f in fields)
+                {
+                    if (f.FieldType != typeof(int) || DerivedCounts.Contains(f.Name)) continue;
+                    int v = (int)f.GetValue(part), cur = (int)f.GetValue(merged);
+                    f.SetValue(merged, f.Name == "MaxTier" ? Math.Max(cur, v) : cur + v);
+                }
+                foreach (var kv in part.PatternUse)
+                {
+                    int c;
+                    merged.PatternUse.TryGetValue(kv.Key, out c);
+                    merged.PatternUse[kv.Key] = c + kv.Value;
+                }
+                if (lim[a] < full.Count) info.Add(lim[a] + "키 " + Clock(notes[a].Time) + "~" + Clock(notes[b].Time));
+                a = b + 1;
+            }
+            // 구간 경계: 앞 구간에서 아직 누르고 있는 키를 다음 구간이 다시 누르면 그 전에 뗀다
+            events = SortEvents(events);
+            var openAt = new Dictionary<int, int>();   // 슬롯 → 누르고 있는 Down 이벤트 위치
+            for (int i = 0; i < events.Count; i++)
+            {
+                KeyEvent e = events[i];
+                int d;
+                if (e.Down)
+                {
+                    if (openAt.TryGetValue(e.Slot, out d))
+                    {
+                        // 그 누름의 Up을 찾아 이 누름 바로 앞으로
+                        for (int j = i + 1; j < events.Count; j++)
+                            if (events[j].Slot == e.Slot && !events[j].Down)
+                            {
+                                KeyEvent u = events[j];
+                                u.Time = Math.Max(events[d].Time + 0.001, e.Time - 0.0005);
+                                events.RemoveAt(j);
+                                events.Insert(i, u);
+                                i++;
+                                break;
+                            }
+                    }
+                    openAt[e.Slot] = i;
+                }
+                else openAt.Remove(e.Slot);
+            }
+            merged.Events = SortEvents(events).ToArray();
+            // 같은 키 다시 누르는 가장 짧은 간격
+            var lastDown = new Dictionary<int, double>();
+            foreach (KeyEvent e in merged.Events)
+            {
+                if (!e.Down) continue;
+                double t0;
+                if (lastDown.TryGetValue(e.Slot, out t0)) merged.MinRepressMs = Math.Min(merged.MinRepressMs, (e.Time - t0) * 1000);
+                lastDown[e.Slot] = e.Time;
+            }
+            Summarize(merged);
+            merged.KeyLimitInfo = string.Join(" · ", info.ToArray());
+            if (merged.KeyLimitInfo.Length > 0) merged.Summary += " · 키 제한 " + merged.KeyLimitInfo;
+            CountBeyondKeys(merged, full, o);
+            return merged;
+        }
+
+        static List<KeyEvent> SortEvents(List<KeyEvent> events)
+        {
+            var idx = new List<int>();
+            for (int i = 0; i < events.Count; i++) idx.Add(i);
+            idx.Sort((x, y) =>
+            {
+                int c = events[x].Time.CompareTo(events[y].Time);
+                if (c != 0) return c;
+                c = events[x].Down.CompareTo(events[y].Down);   // 같은 시각이면 떼기 먼저
+                return c != 0 ? c : x.CompareTo(y);
+            });
+            var r = new List<KeyEvent>(events.Count);
+            foreach (int i in idx) r.Add(events[i]);
+            return r;
+        }
+
+        static string Clock(double t)
+        {
+            if (t < 0) t = 0;
+            int m = (int)(t / 60);
+            return m + ":" + (t - m * 60).ToString("00.0", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // 16키로도 사람 손속을 못 지키는 곳 (3.0.15, 사용자 "16키폭타로도 처리를 못하는 맵이면 더많은 키가 필요하다고 뜨고 맵이 안돌아가게 해줘"):
