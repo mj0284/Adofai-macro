@@ -171,10 +171,16 @@ namespace TabeopMacro
                 FourKeyFillBpm = Base == 1 ? FourKeyFillFromBpm : 0,       // 4키기반은 4키 사이에 낀 구간을 450까지 4키로 (3.0.4)
                 FourKeyBase = false,
                 TwoKeyRuns = Base != 1,   // 2키기반 질주 (3.0.8, PP67 영상)
+                TwoKeyPlan = true,        // 2키 구간 손 동적 계획은 두 기반 모두 (3.0.20, 인페르노)
+                // 앞뒤보다 훨씬 좁은 짝은 31ms까지 동타 (3.0.20, 사용자 "동타를 검지 2개로 처리하는 버그", 인페르노 정박 29.4ms 짝을 양손 검지로 치던 것)
+                NarrowChordSec = 0.031,
+                // 키 누름 시간 전체 10% 줄임 (3.0.20, 사용자 "전체적인 키 입력 시간도 10%정도 줄여줘"): 90 → 81ms, 폭타 50 → 45ms, 2키 번갈기 비율 0.9
+                BarrageHoldSec = 0.045,
+                HoldTwoKeyAltRatio = 0.9,
                 FingerRatio = FingerRatio,
                 ChordGapSec = 0.012,
                 ChordSpanSec = 0.035,
-                TapSec = 0.090,   // 키 누름 시간 (3.0.5: 지퍼 GEARS OF FATE 키뷰어 기준 90ms × 손가락 배수, 사용자 "레인이 너무 짧다")
+                TapSec = 0.081,   // 키 누름 시간 (3.0.5: 지퍼 GEARS OF FATE 키뷰어 기준 90ms × 손가락 배수, 3.0.20부터 10% 줄여 81ms)
                 OffsetSec = 0,
                 LeftBpm = HandBpm,
                 RightBpm = HandBpm,

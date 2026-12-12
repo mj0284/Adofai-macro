@@ -86,6 +86,13 @@ namespace TabeopMacro.Game
             session = new Session { Events = events, Vk = vk, Cursor = startIndex, MinNote = minNote, Gate = gate };
         }
 
+        // 지금부터 누름을 보내지 않는다 (떼기는 보낸다). 재생 중 Esc를 누르면 키보드 훅이 바로 부른다 (3.0.20)
+        public void Halt()
+        {
+            Session s = session;
+            if (s != null) s.Gate = true;
+        }
+
         // 게임이 칠 수 있는 상태(PlayerControl)가 되면 막아 둔 누름을 푼다
         public void OpenGate()
         {

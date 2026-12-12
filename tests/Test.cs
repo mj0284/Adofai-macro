@@ -2194,6 +2194,37 @@ static class Test
         }
     }
 
+    static void ThreeZeroTwentyTests()
+    {
+        Console.WriteLine("\n[3.0.20: 4키기반도 2키 구간 손 동적 계획, 31ms 짝 = 동타 (인페르노)]");
+        Func<Plan, string> hands = pl => string.Join(" ", pl.Strikes.Where(st => st.Notes.Count > 0).OrderBy(st => st.Time).Select(st => (st.Hand == 0 ? "왼" : "오") + "[" + string.Join(" ", st.Notes.Select(i => L.Label[pl.Notes[i].Slot])) + "]"));
+        // MegaSphere Inferno 22초 모양 (170 BPM): 정박 29.4ms 짝 → 반박 → 16분 줄(0.75·정박 …)
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four); o.TrembleBpm = 1300; o.TwoKeyPlan = true; o.NarrowChordSec = 0.031;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 4; k++)
+            {
+                double b0 = 2 + 4 * k;
+                beats.Add(b0); beats.Add(b0 + 1 / 12.0); beats.Add(b0 + 0.5);
+                for (int q = 3; q <= 8; q++) beats.Add(b0 + q * 0.25);
+            }
+            beats.Add(20);
+            var p = Planner.Build(AtBeats(170, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "inferno " + four);
+            bool chord = true, alt = true;
+            for (int k = 0; k < 4; k++)
+            {
+                int a = 1 + 9 * k;
+                chord &= L.Hand[p.Notes[a].Slot] == L.Hand[p.Notes[a + 1].Slot];      // 정박 짝은 한 손 동타
+                for (int q = a + 3; q + 1 < a + 9; q++) alt &= L.Hand[p.Notes[q].Slot] != L.Hand[p.Notes[q + 1].Slot];   // 16분 줄은 번갈아
+            }
+            Check(chord, "정박 29.4ms 짝 = 한 손 동타 " + (four ? "4키기반" : "2키기반") + ": " + hands(p).Substring(0, Math.Min(120, hands(p).Length)));
+            Check(alt, "2키 16분 줄은 양손 번갈아 " + (four ? "4키기반" : "2키기반") + ": " + hands(p).Substring(0, Math.Min(120, hands(p).Length)));
+            Console.WriteLine("  " + (four ? "4키기반" : "2키기반") + ": " + hands(p).Substring(0, Math.Min(100, hands(p).Length)));
+        }
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2346,6 +2377,7 @@ static class Test
         ThreeZeroSixteenTests();
         ThreeZeroSeventeenTests();
         ThreeZeroEighteenTests();
+        ThreeZeroTwentyTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

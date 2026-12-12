@@ -131,7 +131,7 @@ namespace TabeopMacro.Core
                 Unit unit = units[u];
                 bool start = u == 0 || unit.Time - units[u - 1].Time >= split;
                 if (start) { section++; lastHand = -1; }
-                if (o.TwoKeyRuns && tkPref[u] == -2)
+                if ((o.TwoKeyRuns || o.TwoKeyPlan) && tkPref[u] == -2)
                 {
                     if (!tkUnit(u)) tkPref[u] = -1;
                     else
@@ -142,7 +142,7 @@ namespace TabeopMacro.Core
                         TwoKeyHands(notes, units, u, e, main, layout, o, handAt, start ? -1 : lastHand, prevEnd, tkPref);
                     }
                 }
-                int tk = o.TwoKeyRuns && tkPref[u] >= 0 ? tkPref[u] : -1;
+                int tk = (o.TwoKeyRuns || o.TwoKeyPlan) && tkPref[u] >= 0 ? tkPref[u] : -1;
                 bool alone = start && (u + 1 >= units.Count || units[u + 1].Time - unit.Time >= split);
                 int hand = lastHand >= 0 && layout.Inner[1 - lastHand].Count > 0 ? 1 - lastHand : main;
                 if (start && unit.Count > 1 && lastChordHand >= 0 && unit.Time - lastChordAt < ChordAlternateSec && layout.Inner[1 - lastChordHand].Count > 0)

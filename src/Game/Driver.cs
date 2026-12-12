@@ -114,7 +114,7 @@ namespace TabeopMacro.Game
                 if (session && real < lastReal - 0.05) Stop("재시작");
                 lastReal = real;
 
-                if (!session) Begin(real, pitch, s, cond, ctrl, state, waiting);
+                if (!session && s.Armed) Begin(real, pitch, s, cond, ctrl, state, waiting);   // 재시작으로 한 판이 끝나 꺼졌으면 시작하지 않는다
                 if (session)
                 {
                     if (!waiting) Sender.OpenGate();   // 이제 게임이 칠 수 있다
@@ -151,6 +151,7 @@ namespace TabeopMacro.Game
             UpdateClock(real);
             Sender.Play(plan.Events, slotVk, lo, minNote, waiting);
             session = true;
+            KeyHook.HaltTarget = Sender;
             Status = "재생 중 (절대 시각)";
             healthFrames = 0; lastFired = 0; lastInjected = KeyHook.Injected;
             KeyHook.Reinstall();   // 게임 훅보다 앞에 두고, 윈도우가 빼 버렸으면 되살린다
@@ -278,6 +279,17 @@ namespace TabeopMacro.Game
                         r.StuckReleased, KeyHook.BlockedPhysical, heapMb >= 0 ? ", GC 끈 동안 힙 +" + heapMb + "MB" : "",
                         r.SendBlocks, r.MaxSendMs, r.MaxSendAt, KeyHook.MaxHookLagMs, KeyHook.MaxChainMs, KeyHook.SlowChain));
                 KeyHook.BlockedPhysical = 0;
+                // 끝난 뒤 1초는 키를 막는다 (3.0.20: Esc로 에디터에 돌아간 뒤 매크로 키가 맵을 고치지 않게)
+                KeyHook.HaltTarget = null;
+                KeyHook.BlockFor(1.0);
+                // 켜기 단축키로 켜면 한 판만 치고 꺼진다 (3.0.20, 사용자 "매크로 키기 키 누르면 매크로를 킨채로 맵을 한번플레이한다음 꺼지게").
+                //  일시정지 메뉴·게임 창 밖으로 잠깐 나간 것은 판이 이어지므로 그대로
+                Settings st = Main.Settings;
+                if (st != null && st.Armed && why != "일시정지" && why != "일시 중지 (게임 창 밖)" && why != "꺼짐")
+                {
+                    st.Armed = false;
+                    Main.Log("한 판 끝 (" + why + ") → 매크로 꺼짐");
+                }
             }
             session = false;
             KeyHook.BlockPhysical = false;

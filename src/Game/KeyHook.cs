@@ -26,6 +26,13 @@ namespace TabeopMacro.Game
         public static volatile int Captured;       // 잡힌 키 VK (0 = 아직)
         public static volatile int Injected;       // 훅이 본 매크로 키 수 (훅이 살아 있는지 확인용)
         public static volatile int BlockedPhysical;// 막은 손 키 수
+        // 3.0.20 (사용자 "매크로 키고 esc누르면 맵 수정되는 문제도 있어서 매크로 끝나고 1초동안은 맵 수정도 막고"):
+        //  재생 중 Esc를 누르면 그 자리에서 입력 스레드의 누름을 멈추고(HaltTarget), 1초 동안 Esc·켜기 단축키 말고는 키 누름을 게임에 안 보낸다.
+        //  매크로가 끝날 때도 1초 막는다 (BlockFor). 에디터로 돌아간 뒤 매크로 키가 타일을 만들거나 지우지 않게
+        public static volatile InputSender HaltTarget;
+        public static volatile int BlockedAfter;   // 끝난 뒤 막은 키 수
+        static long blockUntil;
+        public static void BlockFor(double sec) { Interlocked.Exchange(ref blockUntil, Stopwatch.GetTimestamp() + (long)(sec * Stopwatch.Frequency)); }
         // 3.0.9 진단: 입력 스레드가 SendInput을 부른 뒤 이 훅이 매크로 키를 받기까지(MaxHookLagMs),
         // 이 훅 뒤의 훅들(게임 비동기 입력·다른 모드)이 키를 넘겨받아 처리하는 데 걸린 시간(MaxChainMs, 8ms 넘은 횟수 SlowChain).
         // 재생을 시작할 때 Driver가 ResetStats로 0으로 돌린다
@@ -154,6 +161,19 @@ namespace TabeopMacro.Game
             int m = wParam.ToInt32();
             bool down = m == 0x0100 || m == 0x0104;           // WM_KEYDOWN, WM_SYSKEYDOWN
             bool injected = (flags & 0x10) != 0;               // 매크로가 보낸 키
+
+            // 재생 중 Esc: 바로 누름을 멈추고 1초 키 막기
+            if (down && !injected && vk == 0x1B)
+            {
+                InputSender ht = HaltTarget;
+                if (ht != null) { ht.Halt(); BlockFor(1.0); }
+            }
+            // 매크로가 끝난 뒤(또는 Esc 뒤) 1초: Esc·켜기 단축키 말고는 누름을 게임에 안 보낸다 (매크로 키·손 키 모두)
+            if (down && vk != 0x1B && vk != PassVk && Stopwatch.GetTimestamp() < Interlocked.Read(ref blockUntil) && GameForeground())
+            {
+                BlockedAfter++;
+                return (IntPtr)1;
+            }
 
             if (injected)
             {

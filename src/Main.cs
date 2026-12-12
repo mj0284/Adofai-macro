@@ -75,7 +75,7 @@ namespace TabeopMacro
             if (!GameBridge.Ready) GUILayout.Label("⚠ " + GameBridge.Error);
             if (!Native.IsWindows) GUILayout.Label("⚠ 윈도우에서만 키 입력을 보낼 수 있음");
 
-            s.Armed = GUILayout.Toggle(s.Armed, " 매크로 켜기 (레벨 시작 전에 켜 두기)");
+            s.Armed = GUILayout.Toggle(s.Armed, " 매크로 켜기 (레벨 시작 전에 켜 두기 · 한 판 치면 꺼짐)");
             PollCapture(s);
             GUILayout.BeginHorizontal();
             GUILayout.Label("켜기/끄기 단축키", GUILayout.Width(150));
