@@ -1000,7 +1000,18 @@ namespace TabeopMacro.Core
             // 폭타 끝 2~4동타는 따로 한 덩어리 → 반대 손 동타 (3.0.14 사용자 "8키로 와이퍼 한후 동타나올때 한손 6키로 처리하는데 이건 반대손 동타로
             //  처리하게 해줘": 끝 동타가 1~2음 덩어리로 앞 쓸기 덩어리에 붙어 한 손 4키 쓸기 + 동타 = 6키가 됐다)
             int endChord = -1;
-            if (chunks.Count > 0 && ladder == null)
+            if (chunks.Count > 1 && ladder == null)
+            {
+                // 마지막 덩어리가 이미 정박·반박에서 시작하는 2~4음(폭 25ms 안)이면 그대로 끝 동타 (3.0.18, CROWN 247.0박)
+                int[] lc = chunks[chunks.Count - 1];
+                int lm = lc[1] - lc[0] + 1;
+                double lbx = notes[lc[0]].Beat * 2;
+                double hs0 = Math.Max(o.HandSecOf(0), o.HandSecOf(1));
+                bool free0 = lc[1] + 1 >= notes.Count || notes[lc[1] + 1].Time - notes[lc[1]].Time >= hs0 - 1e-9;
+                if (lm >= 2 && lm <= 4 && !double.IsNaN(lbx) && Math.Abs(lbx - Math.Round(lbx)) < 0.04 && free0
+                    && notes[lc[1]].Time - notes[lc[0]].Time <= o.NarrowChordSec + 1e-9) endChord = lc[0];
+            }
+            if (endChord < 0 && chunks.Count > 0 && ladder == null)
             {
                 int[] lastCh = chunks[chunks.Count - 1];
                 // 동타 = 끝에서 같이 누르는 음들(SimulGapSec 안), 그 앞 간격은 그 두 배보다 넓어야 (빽빽한 폭타 줄 자체는 동타가 아니다)
@@ -1013,6 +1024,24 @@ namespace TabeopMacro.Core
                 bool rested = lastCh[0] - 1 < 0 || notes[s0].Time - notes[lastCh[0] - 1].Time >= hs - 1e-9;
                 bool free = e + 1 >= notes.Count || notes[e + 1].Time - notes[e].Time >= hs - 1e-9;
                 if (m >= 2 && m <= 4 && apart && rested && free && s0 - lastCh[0] >= 2) { lastCh[1] = s0 - 1; chunks.Add(new[] { s0, e }); endChord = s0; }
+                else
+                {
+                    // 정박·반박에 떨어지는 끝 2~4음(폭 25ms 안)도 끝 동타 (3.0.18, 사용자 "12키폭타후 2키동타 반대손으로 2동타",
+                    //  CROWN 247.0박: 1/32박 폭타 뒤 15.6ms 짝 → 지퍼 반대 손 검중. 예전엔 마지막 덩어리에 붙어 16키 + 엄지만 두 개)
+                    int s1 = -1;
+                    for (int q = e - 1; q >= Math.Max(lastCh[0] + 2, e - 3); q--)
+                    {
+                        double bx = notes[q].Beat * 2;
+                        if (!double.IsNaN(bx) && Math.Abs(bx - Math.Round(bx)) < 0.04) { s1 = q; break; }
+                    }
+                    if (s1 >= 0)
+                    {
+                        int m1 = e - s1 + 1;
+                        bool narrow = notes[e].Time - notes[s1].Time <= o.NarrowChordSec + 1e-9;
+                        bool rested1 = notes[s1].Time - notes[lastCh[0] - 1 >= 0 ? lastCh[0] - 1 : lastCh[0]].Time >= hs - 1e-9 || lastCh[0] == 0;
+                        if (m1 >= 2 && m1 <= 4 && narrow && free && rested1) { lastCh[1] = s1 - 1; chunks.Add(new[] { s1, e }); endChord = s1; }
+                    }
+                }
             }
             // 첫 덩어리는 주손(오른손) (지퍼는 폭타를 늘 주손부터: 2024 17·21·66·89·119·123·125·129초, 앞 음 손과 상관없이).
             // 주손이 손속 안쪽(HandSec)에서 막 쳤으면 부손
@@ -1032,11 +1061,16 @@ namespace TabeopMacro.Core
                 int n = ch[1] - ch[0] + 1;
                 var press = new double[Math.Min(n, layout.ByPriority[h].Count)];
                 for (int q = 0; q < press.Length; q++) press[q] = notes[ch[0] + q].Time;
-                List<int> keys = ladder != null ? BarrageKeys(layout, h, press, lastUse, s => 0.5 * o.RecoveryOf(layout.Roles[s]))
-                    : BarrageKeys(layout, h, press, lastUse, o.BarrageReuseSec);
+                // 고BPM(곡 300 이상)은 같은 키를 90ms부터 다시 쓴다 (3.0.18, 지퍼 CROWN 46.1~46.5초: 12키 폭타를 손날 없이 100ms마다 같은 키로.
+                //  115ms를 기다리면 손날로 넘어가 16키가 됐다)
+                double reuse = HighBeat(notes[ch[0]]) ? Math.Min(o.BarrageReuseSec, HighBarrageReuseSec) : o.BarrageReuseSec;
+                // 끝 동타는 회복의 절반만 쉬었으면 그 손 검중(약·소) 그대로 (지퍼 CROWN 247.0박: 반대 손 검중)
+                List<int> keys = ladder != null || ch[0] == endChord ? BarrageKeys(layout, h, press, lastUse, s => 0.5 * o.RecoveryOf(layout.Roles[s]))
+                    : BarrageKeys(layout, h, press, lastUse, reuse);
                 bool wholeChord = ch[1] > ch[0];
                 for (int q = ch[0] + 1; q <= ch[1] && wholeChord; q++) wholeChord = notes[q].Time - notes[q - 1].Time <= o.SimulGapSec + 1e-9;
-                if (ch[0] == endChord || (ladder != null && wholeChord)) keys.Reverse();   // 동타는 안 → 밖 (사용자 규칙 3.0.8)
+                if (ch[0] == endChord) keys.Sort((x, y) => Layout.SpatialRank(layout.Roles[x]).CompareTo(Layout.SpatialRank(layout.Roles[y])));   // 끝 동타는 안 → 밖 (검 → 중)
+                else if (ladder != null && wholeChord) keys.Reverse();   // 동타는 안 → 밖 (사용자 규칙 3.0.8)
                 int id = BarrageRollBase + ch[0];
                 for (int q = 0; q < n; q++)
                 {
@@ -2335,6 +2369,40 @@ namespace TabeopMacro.Core
         //  1280 BPM 16분 = 정박 오 중 → 0.25 오 검 → 반박 왼 중 → 0.75 왼 검. 비어 있지 않은 칸이 3개 넘게 이어지고, 칸 시작이 1/8박 칸에 맞는 줄만
         //  (셋잇단은 그대로). 칸에 8음 넘게 있으면 그 칸은 그대로. 비트 짝·홀드·폭타 음과 곡 BPM 395 넘는 곳은 그대로
         const int HighCellRollBase = 9000000;
+        const double HighBarrageReuseSec = 0.090;
+        static List<int> CellShape(List<Note> notes, int a, int b, Layout layout, int hand)
+        {
+            var sizes = new List<int>();
+            for (int i = a; i <= b;)
+            {
+                int j = i;
+                while (j + 1 <= b && notes[i].Chord >= 0 && notes[j + 1].Chord == notes[i].Chord) j++;
+                sizes.Add(j - i + 1);
+                i = j + 1;
+            }
+            bool chordy = false;
+            foreach (int z in sizes) if (z > 1) chordy = true;
+            if (!chordy || sizes.Count != 2) return null;
+            Role[][] shape = null;
+            int x = sizes[0], y = sizes[1];
+            if (x == 2 && y == 2) shape = new[] { new[] { Role.Middle, Role.Ring }, new[] { Role.Index, Role.Thumb1 } };
+            else if (x == 2 && y == 1) shape = new[] { new[] { Role.Ring, Role.Middle }, new[] { Role.Index } };
+            else if (x == 3 && y == 1) shape = new[] { new[] { Role.Pinky, Role.Ring, Role.Middle }, new[] { Role.Index } };
+            else if (x == 3 && y == 2) shape = new[] { new[] { Role.Pinky, Role.Ring, Role.Middle }, new[] { Role.Index, Role.Thumb1 } };
+            else if (x == 4 && y == 2) shape = new[] { new[] { Role.Pinky, Role.Ring, Role.Middle, Role.Thumb2 }, new[] { Role.Index, Role.Thumb1 } };
+            else if (x == 1 && y == 2) shape = new[] { new[] { Role.Ring }, new[] { Role.Middle, Role.Index } };
+            if (shape == null) return null;
+            var r = new List<int>();
+            foreach (Role[] g in shape)
+                foreach (Role role in g)
+                {
+                    int s = layout.SlotOf[hand, (int)role];
+                    if (s < 0) return null;   // 키 제한 등으로 그 손가락이 없으면 쓸기
+                    r.Add(s);
+                }
+            return r;
+        }
+
         internal static void HighBeatCells(List<Note> notes, Layout layout, FingerOptions o, Plan plan)
         {
             int n = notes.Count;
@@ -2375,7 +2443,9 @@ namespace TabeopMacro.Core
                         int m = c[1] - c[0] + 1;
                         int hand = cell(c[0]) % 2 == 0 ? main : 1 - main;
                         if (m > 8 || m > layout.ByPriority[hand].Count) continue;   // 폭타 칸은 폭타 규칙
-                        List<int> slots = OneHand(layout, hand, m, o.Style);
+                        // 칸 안이 동타면 배운 모양 (3.0.18, 사용자 "약소 중검은 안밖 타법, 밖안에서는 중약+검엄": 2+2 중약 → 검엄 · 2+1 약중 → 검 ·
+                        //  3+1 소약중 → 검 · 3+2 소약중 → 검엄 · 4+2 소약중엄2 → 검엄 · 1+2 약 → 중검). 홑음뿐이면 그 손 밖안 쓸기
+                        List<int> slots = CellShape(notes, c[0], c[1], layout, hand) ?? OneHand(layout, hand, m, o.Style);
                         if (slots.Count < m) continue;
                         bool same = true;
                         for (int q = 0; q < m && same; q++) same = notes[c[0] + q].Proposed == slots[q];

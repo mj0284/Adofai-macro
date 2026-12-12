@@ -2120,7 +2120,7 @@ static class Test
 
     static void ThreeZeroEighteenTests()
     {
-        Console.WriteLine("\n[3.0.18: 키 제한 (채보 KeyLimiter) — 구간마다 정해진 키 안에서]");
+        Console.WriteLine("\n[3.0.18: 키 제한 (채보 KeyLimiter) — 구간마다 정해진 키 안에서 · 반 박 칸 2동타 둘 = 중약 → 검엄 · 큰 동타 샷건]");
         // 1. 키 수별 배치 (사용자 표): 2 양손 검지 · 3 +오른손 중지 · 4 양손 검중 · 5 왼 검중 + 오 검중약 · 6 양손 검중약 · 8 양손 4손가락 · 10 +엄지1 · 12 +엄지2 · 16 전부
         Func<int, string> roles = n => string.Join(" ", Enumerable.Range(0, L.Limited(n).Count).Select(s => (L.Limited(n).Hand[s] == 0 ? "왼" : "오") + Patterns.RoleName(L.Limited(n).Roles[s])).OrderBy(x => x));
         var want = new Dictionary<int, int> { { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 }, { 6, 6 }, { 7, 6 }, { 8, 8 }, { 9, 8 }, { 10, 10 }, { 11, 10 }, { 12, 12 }, { 14, 12 }, { 16, 16 } };
@@ -2154,6 +2154,44 @@ static class Test
         // 3. 레벨 글에서 KeyLimiter 이벤트 읽기
         var evs = KeyLimits.FromLevelText("{\"actions\": [ { \"floor\": 429, \"eventType\": \"KeyLimiter\", \"enabled\": true, \"limit\": 4, \"exceedBehaviour\": \"Ignore\" },\n { \"floor\": 1, \"eventType\": \"KeyLimiter\", \"enabled\": true, \"limit\": 10 }, { \"floor\": 900, \"eventType\": \"KeyLimiter\", \"enabled\": false, \"limit\": 4 } ]}");
         Check(evs.Count == 3 && evs[0].Floor == 1 && evs[0].Limit == 10 && evs[1].Limit == 4 && evs[2].Limit == 0, "KeyLimiter 이벤트 읽기: " + string.Join(", ", evs.Select(e => e.Floor + ":" + e.Limit)));
+        Func<Plan, string> hands = pl => string.Join(" ", pl.Strikes.Where(st => st.Notes.Count > 0).OrderBy(st => st.Time).Select(st => (st.Hand == 0 ? "왼" : "오") + "[" + string.Join(" ", st.Notes.Select(i => L.Label[pl.Notes[i].Slot])) + "]"));
+        // 4. 고BPM 반 박 칸의 2동타 둘 = 중약 → 검엄 (사용자 "약소 중검은 안밖 타법, 밖안에서는 중약+검엄", 쿼모도 230~237)
+        {
+            var o = Prod(true); o.TrembleBpm = 1300;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 16; k++) { beats.Add(2 + k * 0.5); beats.Add(2 + k * 0.5 + 0.02); beats.Add(2 + k * 0.5 + 0.25); beats.Add(2 + k * 0.5 + 0.27); }
+            beats.Add(12);
+            var p = Planner.Build(AtBeats(320, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "cell22");
+            bool ok = true;
+            for (int k = 2; k < 14; k++)
+            {
+                var c1 = new[] { p.Notes[1 + 4 * k], p.Notes[2 + 4 * k] }.Select(x => L.Roles[x.Slot]).OrderBy(r => r).ToArray();
+                var c2 = new[] { p.Notes[3 + 4 * k], p.Notes[4 + 4 * k] }.Select(x => L.Roles[x.Slot]).OrderBy(r => r).ToArray();
+                ok &= c1.SequenceEqual(new[] { Role.Middle, Role.Ring }) && c2.SequenceEqual(new[] { Role.Index, Role.Thumb1 });
+            }
+            Check(ok, "반 박 칸 2동타 둘 = 중약 → 검엄: " + hands(p).Substring(0, Math.Min(150, hands(p).Length)));
+            Console.WriteLine("  2동타 둘 (320 BPM): " + hands(p).Substring(0, Math.Min(90, hands(p).Length)));
+        }
+        // 5. 각도가 아주 작은 큰 동타(16동타·판티그마 5·6·10동타)는 같이 누르고 같이 짧게 뗀다 (사용자 "샷건 치는것마냥")
+        foreach (int m in new[] { 5, 10, 16 })
+        {
+            var o = Prod(true); o.TrembleBpm = 1300;
+            var tl = new List<TileData> { Tap(-1) };
+            for (int k = 0; k < 6; k++) for (int q = 0; q < m; q++) tl.Add(Tap(k * 0.25 + q * 0.0003));
+            tl.Add(Tap(2));
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, tl.Count - 1, o, "shotgun " + m);
+            var down = new Dictionary<int, double>(); var up = new Dictionary<int, double>();
+            foreach (var e in p.Events) { if (e.Down) down[e.Note] = e.Time; else up[e.Note] = e.Time; }
+            bool ok = true;
+            for (int k = 0; k < 6; k++)
+            {
+                var g = Enumerable.Range(k * m, m).ToList();
+                ok &= g.Select(i => down[i]).Distinct().Count() == 1 && g.Select(i => up[i]).Distinct().Count() == 1 && g.All(i => up[i] - down[i] <= 0.030);
+            }
+            Check(ok, m + "동타: 같이 누르고 같이 30ms 안에 뗌 (" + string.Join(" ", Enumerable.Range(0, m).Select(i => ((up[i] - down[i]) * 1000).ToString("F0"))) + "ms)");
+        }
     }
 
     static void Main()

@@ -346,6 +346,7 @@ namespace TabeopMacro.Core
             // 누르는 시각: 각자 타일 시각. 앞 음과 SimulGapSec 이하로 붙은 초고속 동타만 손에 상관없이 한 순간(가운데)에 같이.
             // 그렇게 붙은 덩어리가 동타 폭(ChordSpanSec)보다 길면 동타가 아니라 초고속 연타라 각자 제 시각.
             var together = new double[notes.Count];
+            var shotgun = new List<int[]>();   // 같이 누르는 5음 넘는 동타 (3.0.18: 같이 짧게 뗀다)
             for (int i = 0; i < notes.Count;)
             {
                 int j = i + 1;
@@ -360,6 +361,7 @@ namespace TabeopMacro.Core
                 }
                 double mid = (notes[i].Time + notes[j - 1].Time) / 2;
                 for (int k = i; k < j; k++) together[k] = chord ? mid : notes[k].Time;
+                if (chord && j - i >= ShotgunMinNotes) shotgun.Add(new[] { i, j });
                 i = j;
             }
 
@@ -455,9 +457,27 @@ namespace TabeopMacro.Core
                     if (again < plan.MinRepressMs) plan.MinRepressMs = again;
                 }
             }
-            if (o.SyncRelease) SyncReleases(plan, useOf, layout, o);
+            // 각도가 아주 작은 큰 동타(한 순간에 같이 누르는 5음 넘는 동타: 16동타, 판티그마 5·6·10동타)는 같이 누르고 같이 짧게 뗀다
+            //  (3.0.18, 사용자 "같은시각에 눌러서 같은시각에 떼게 하고 누르는 시간도 거의 샷건 치는것마냥 줄여줘", 지퍼 CROWN 70.4초 16동타 = 16키 1~2프레임.
+            //   예전엔 안쪽이 긴 동타 레인이라 엄지가 길고 손날이 가장 짧아 레인이 거꾸로 보였다). 그 동타 음만 든 손 동작일 때만, 같은 시각 묶음에서는 뺀다
+            var shot = new bool[notes.Count];
+            var shotT = new double[notes.Count];
+            foreach (int[] g in shotgun)
+            {
+                bool pure = true;
+                for (int k = g[0]; k < g[1] && pure; k++)
+                {
+                    if (notes[k].IsHold || notes[k].Round > 0 || useOf[k] == null || notes[k].Strike < 0) { pure = false; break; }
+                    foreach (int x in plan.Strikes[notes[k].Strike].Notes) if (x < g[0] || x >= g[1]) { pure = false; break; }
+                }
+                if (!pure) continue;
+                for (int k = g[0]; k < g[1]; k++) { shot[k] = true; shotT[k] = together[g[0]] + off; }
+            }
+            if (o.SyncRelease) SyncReleases(plan, useOf, layout, o, shot);
             ThumbLanes(notes, uses, useOf, layout);
             ThumbBeforeIndexUp(notes, uses, useOf, layout);
+            // 각도가 아주 작은 큰 동타: 같이 누르고 같이 짧게 뗀다 (위에서 고른 음, 묶음 떼기·엄지 레인 뒤에 덮어쓴다)
+            for (int k = 0; k < notes.Count; k++) if (shot[k]) useOf[k].Up = shotT[k] + ShotgunSec;
 
             var events = new List<KeyEvent>(notes.Count * 2);
             for (int s = 0; s < slotCount; s++)
@@ -504,7 +524,10 @@ namespace TabeopMacro.Core
         //  - 그 손이 묶음에 이미 있는 키를 다시 누를 때 (한 주기 끝)
         //  - 구간이 바뀔 때, 홀드가 나올 때 (양손 모두)
         //  - 그 손이 정렬 대상이 아닌 타격(재입력, 다른 키 수 구간)을 하거나 오래 쉴 때
-        static void SyncReleases(Plan plan, Use[] useOf, Layout layout, FingerOptions o)
+        const int ShotgunMinNotes = 5;
+        const double ShotgunSec = 0.025;
+
+        static void SyncReleases(Plan plan, Use[] useOf, Layout layout, FingerOptions o, bool[] shot)
         {
             List<Note> notes = plan.Notes;
             int count = plan.Strikes.Count;
@@ -557,7 +580,7 @@ namespace TabeopMacro.Core
                     if (sec == int.MinValue) sec = n.Section;
                     else if (n.Section != sec) { other = true; sec = Math.Max(sec, n.Section); }
                     // 4·6·8키 구간(4키기반·질주+동타·짝)과 질주·트릴 (원래 규칙). 1·2키 구간, 12·16키 짝, 홀드, 재입력은 그대로
-                    bool ok = u.Single && !n.IsHold && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8 || n.Burst) && layout.Hand[n.Slot] == h;
+                    bool ok = u.Single && !n.IsHold && !shot[i] && (n.Tier == 4 || n.Tier == 6 || n.Tier == 8 || n.Burst) && layout.Hand[n.Slot] == h;
                     if (ok) cand.Add(i); else other = true;
                 }
 
