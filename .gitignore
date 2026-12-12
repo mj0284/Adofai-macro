@@ -18,3 +18,4 @@ Settings.txt.*
 *.adofai
 # 게임 안 계획이 쓴 타일 (진단용)
 last_tiles.csv
+__pycache__/
