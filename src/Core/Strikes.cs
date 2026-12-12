@@ -104,7 +104,8 @@ namespace TabeopMacro.Core
                 bool rollHead = n.RollId >= 0 && !n.RollTail && (i == 0 || notes[i - 1].RollId != n.RollId);
                 if (rollHead && has[want] && has[other])
                 {
-                    double lateW = Math.Max(0, lastT[want] + H[want] - t), lateO = Math.Max(0, lastT[other] + H[other] - t);
+                    // 떨기(3.0.16) 간격까지는 계획한 손이 친다 (3.0.17: 3ms 늦다고 롤을 옮기면 다음 롤도 줄줄이 반대 손이 됐다, CROWN 36.3초)
+                    double lateW = Math.Max(0, lastT[want] + o.TrembleSecOf(want) - t), lateO = Math.Max(0, lastT[other] + o.TrembleSecOf(other) - t);
                     if (lateW > Eps && lateO + Eps < lateW)
                     {
                         MoveRoll(notes, i, layout, other);

@@ -25,13 +25,16 @@ namespace TabeopMacro.Core
             // 기본 BPM을 알면 타일 BPM을 2배·절반으로 기본 BPM 근처(÷√2 ~ ×√2)에 맞춘다: 속도 ×2·×4로 각도만 바꾼 맵에서도
             // 16비트가 16비트로 잡힌다 (SetSpeed 배수는 대개 박자가 아니라 타일 모양 때문).
             var beat = new double[n];
-            for (int i = 0; i < n; i++) beat[i] = double.NaN;
+            var beatSec = new double[n];
+            for (int i = 0; i < n; i++) { beat[i] = double.NaN; beatSec[i] = double.NaN; }
             if (n > 1) beat[1] = 0;
             for (int i = 1; i + 1 < n; i++)
             {
                 double bpm = Musical(tiles[i].Bpm, tiles[i].SongBpm);
                 beat[i + 1] = bpm > 0 ? beat[i] + (tiles[i + 1].EntryTime - tiles[i].EntryTime) * bpm / 60.0 : double.NaN;
+                beatSec[i] = bpm > 0 ? 60.0 / bpm : double.NaN;
             }
+            if (n > 2) beatSec[n - 1] = beatSec[n - 2];
 
             // 공이 도는 각도: 타일 i-1에서 i까지 = 시간 × 그 타일 BPM(기본 BPM × 속도) / 60 × 180° (한 박 = 180° = 일직선).
             // 90°·45°·30° … 는 꺾여서 공이 도는 타일 (트릴), 180°는 일직선 (질주). 미드스핀은 0°, 홀드·쉼은 더 크다.
@@ -54,7 +57,7 @@ namespace TabeopMacro.Core
                 if (count == 0) continue;
 
                 int holdTile = HoldStartedBy(tiles, i);
-                for (int t = 0; t < count; t++) notes.Add(new Note { Time = time, Tile = i, Beat = beat[i], Angle = angle[i] });
+                for (int t = 0; t < count; t++) notes.Add(new Note { Time = time, Tile = i, Beat = beat[i], BeatSec = beatSec[i], Angle = angle[i] });
 
                 if (holdTile >= 0)
                 {

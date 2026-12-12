@@ -14,6 +14,7 @@ namespace TabeopMacro.Core
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)
             Fingering.ChordAfterSweep(plan.Notes, layout, o, plan); // 한 손이 쓸고 난 바로 뒤 동타는 반대 손 (사용자 규칙 3.0.14)
+            Fingering.HighBeatCells(plan.Notes, layout, o, plan);   // 고BPM 반 박 칸 = 한 손 쓸기 (사용자 3.0.17, 지퍼 CROWN)
             MarkTwoKeyTremble(plan, o);
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
             Strikes.AssignKeys(plan.Notes, layout, o, plan); // 묶음마다 실제 키
@@ -90,6 +91,7 @@ namespace TabeopMacro.Core
             if (plan.PalmFixes > 0) parts.Add("손날 하나 → 고침 " + plan.PalmFixes + (plan.PalmLeft > 0 ? " (못 고침 " + plan.PalmLeft + ")" : ""));
             if (plan.ThumbReorders > 0) parts.Add("엄지를 검지 뒤로 " + plan.ThumbReorders + (plan.ThumbOrderLeft > 0 ? " (못 바꿈 " + plan.ThumbOrderLeft + ")" : ""));
             if (plan.ChordMoves > 0) parts.Add("쓸기 뒤 동타 반대 손 " + plan.ChordMoves + "음");
+            if (plan.HighCells > 0) parts.Add("고BPM 반 박 쓸기 " + plan.HighCells + "음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
             if (plan.Trembles + plan.TrembleTwoKey > 0) parts.Add("떨기 " + (plan.Trembles + plan.TrembleTwoKey) + (plan.TrembleTwoKey > 0 ? " (2키 교대 " + plan.TrembleTwoKey + ")" : ""));
             if (plan.CapBroken > 0) parts.Add("손 속도 초과 " + plan.CapBroken);

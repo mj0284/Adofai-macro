@@ -29,6 +29,7 @@ namespace TabeopMacro.Core
         public int Strike = -1;      // 손 타격 번호
         public int Round;            // 같은 타격 안에서 몇 번째 재입력인지
         public double Beat = double.NaN; // 곡 박자 위치 (타일 entryBeat). 모르면 NaN
+        public double BeatSec = double.NaN; // 그 자리 곡 한 박의 길이(초). 고BPM 박 칸 손(3.0.17)에 씀. 모르면 NaN
         public int Group = -1;       // 비트 패턴이 정한 짝(동타) 번호
         public int Tier;             // 이 입력이 속한 구간의 키 수 (1·2·4·6·8·10 / 비트 패턴 6·8·12·16)
         public int Section = -1;     // 구간 번호 (같은 구간끼리만 손 묶음을 만든다)
@@ -87,6 +88,7 @@ namespace TabeopMacro.Core
         public int WiperGroups;      // 그중 와이퍼로 뗀 묶음 (4연타 8키·16키 질주, 4음 트릴 8키·16키)
         public int LoneThumbFixes;   // 엄지·손날이 손가락 없이 혼자 눌리려던 것을 손가락으로 바꾼 수 (3.0 사용자 규칙)
         public int FingerGapFixes;   // 검지부터 이어지지 않던 손 동작을 고친 수 (3.0.12 사용자 규칙)
+        public int HighCells;        // 고BPM 반 박 칸 쓸기로 손·키를 바꾼 음 수 (3.0.17)
         public int ChordMoves;       // 한 손이 쓸고 난 바로 뒤 동타를 반대 손으로 옮긴 음 수 (3.0.14)
         public int ThumbReorders;    // 검지 앞에 붙은 엄지를 검지 뒤로 돌린 수 (3.0.14)
         public int ThumbOrderLeft;   // 같은 키 재입력·회복 때문에 검지 앞에 그대로 둔 엄지 수 (3.0.14)

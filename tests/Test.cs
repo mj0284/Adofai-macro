@@ -2066,6 +2066,58 @@ static class Test
         }
     }
 
+    static void ThreeZeroSeventeenTests()
+    {
+        Console.WriteLine("\n[3.0.17: 고BPM(곡 300 이상)은 반 박 칸 = 한 손 쓸기, 16분 줄은 정박이 주손 중지 (지퍼 CROWN, 사용자 \"고bpm일때 저패턴이면 이렇게\")]");
+        Func<Plan, string> hands = pl => string.Join(" ", pl.Strikes.Where(st => st.Notes.Count > 0).OrderBy(st => st.Time).Select(st => (st.Hand == 0 ? "왼" : "오") + "[" + string.Join(" ", st.Notes.Select(i => L.Label[pl.Notes[i].Slot])) + "]"));
+        // 1. 320 BPM 16분 줄 (1280 BPM): 정박 오 중 → 0.25 오 검 → 반박 왼 중 → 0.75 왼 검 / 241 BPM(GEARS)은 예전처럼 0.75 오 중 → 정박 오 검
+        foreach (double song in new[] { 320.0, 241.0 })
+        {
+            var o = Prod(true); o.TrembleBpm = 1300;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 32; k++) beats.Add(2 + k * 0.25);
+            beats.Add(12);
+            var p = Planner.Build(AtBeats(song, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "line16 " + song);
+            int ph = song >= 300 ? 0 : 3;   // 주손 머리(중지) 자리
+            bool ok = true;
+            for (int k = 4; k < 28; k++)
+            {
+                Note x = p.Notes[1 + k];
+                int pos = ((k - ph) % 4 + 4) % 4;
+                int wantHand = pos < 2 ? 1 : 0;
+                Role wantRole = pos % 2 == 0 ? Role.Middle : Role.Index;
+                ok &= L.Hand[x.Slot] == wantHand && L.Roles[x.Slot] == wantRole;
+            }
+            Check(ok, "16분 줄 " + song + " BPM: " + (song >= 300 ? "정박 = 오른손 중지" : "0.75 = 오른손 중지, 정박 = 오른손 검지") + ": " + hands(p).Substring(0, Math.Min(140, hands(p).Length)));
+            Console.WriteLine("  16분 줄 " + song + " BPM: " + hands(p).Substring(8, Math.Min(60, hands(p).Length - 8)));
+        }
+        // 2. 320 BPM CROWN 모양: 정박 칸 4음(정박 2동타 짝 + 32분 둘) = 오른손 소약중검, 반박 칸 32분 3음 = 왼손 약중검
+        {
+            var o = Prod(true); o.TrembleBpm = 1300;
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++)
+            {
+                double b0 = 2 + k;
+                beats.Add(b0); beats.Add(b0 + 1 / 24.0); beats.Add(b0 + 0.125); beats.Add(b0 + 0.25);
+                beats.Add(b0 + 0.625); beats.Add(b0 + 0.75); beats.Add(b0 + 0.875);
+            }
+            beats.Add(12);
+            var p = Planner.Build(AtBeats(320, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "crowncell");
+            bool ok = true;
+            for (int k = 1; k < 7; k++)
+            {
+                var on = Enumerable.Range(1 + 7 * k, 4).Select(i => p.Notes[i]).ToList();
+                var off = Enumerable.Range(1 + 7 * k + 4, 3).Select(i => p.Notes[i]).ToList();
+                ok &= on.All(x => L.Hand[x.Slot] == 1) && on.Select(x => x.Slot).Distinct().Count() == 4;
+                ok &= off.All(x => L.Hand[x.Slot] == 0) && off.Select(x => x.Slot).Distinct().Count() == 3;
+            }
+            Check(ok, "반 박 칸 = 한 손 (정박 칸 오른손 4키, 반박 칸 왼손 3키): " + hands(p).Substring(0, Math.Min(160, hands(p).Length)));
+            Console.WriteLine("  CROWN 반 박 칸: " + hands(p).Substring(0, Math.Min(110, hands(p).Length)));
+        }
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2216,6 +2268,7 @@ static class Test
         ThreeZeroFourteenTests();
         ThreeZeroFifteenTests();
         ThreeZeroSixteenTests();
+        ThreeZeroSeventeenTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

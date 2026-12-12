@@ -171,7 +171,7 @@ namespace TabeopMacro.Core
                 if (tk >= 0 && unit.Count == 1) hand = tk;
                 else if (unit.Count == 1 && !four[u] && burstAt[u] < 0 && trillAt[u] < 0)
                 {
-                    int wh = BeatWindowHand(notes[unit.Start].Beat, main);
+                    int wh = BeatWindowHand(notes[unit.Start], main);
                     if (wh >= 0 && wh != hand && layout.Inner[wh].Count > 0 && unit.Time - handAt[wh] >= o.FingerSecOf(wh) - 1e-9) hand = wh;
                     // 3.0.10: 정박 홑음은 주손 검지 (사용자 "정박인데도 왼손을 쓰는거만 고쳐"). 박 직전 16분을 주손이 쳐서 검지가 덜 쉬었어도
                     //  2키기반 규칙(회복의 절반)으로 누를 수 있으면 주손. 손속 안이 아니면 예전처럼 반대 손
@@ -423,7 +423,7 @@ namespace TabeopMacro.Core
                     else
                     {
                         if (onBeatMatters && h != main) c += TkOnBeatOff;
-                        int wh = BeatWindowHand(bt, main);
+                        int wh = BeatWindowHand(notes[un.Start], main);
                         if (wh >= 0 && h != wh) c += TkWindowOff;
                     }
                     // 앞 구간에서 그 손이 막 쳤으면 안 된다
@@ -498,6 +498,17 @@ namespace TabeopMacro.Core
         //  박 직전 16분(0.69)부터 박 뒤 32분(0.19 앞)까지 = 주손(오른손), 0.19 ~ 0.69 (0.25·반박·0.625) = 부손(왼손).
         //  지퍼는 이 칸대로 92~95% (정박 오 363·왼 31, 반박 왼 378·오 30, 0.75 오 367·왼 77). 박을 모르면 -1.
         //  → 4키 흐름은 박 직전 16분이 주손 머리, 박이 주손 꼬리(검지), 0.25가 부손 머리, 반박이 부손 꼬리.
+        // 고BPM 박 칸 (3.0.17, 지퍼 QuomodocunquizE CROWN 320 BPM, 사용자 "이건 bpm차이라서 고bpm일때 저패턴이면 이렇게 하는걸로 하자"):
+        //  16분이 1200 BPM 이상(곡 BPM 300 이상)이면 박 칸을 16분 한 칸 앞당긴다 — 정박·0.25 = 주손, 반박·0.75 = 부손,
+        //  4구간 흐름은 정박이 주손 머리(중지) → 0.25 주손 검지 → 반박 부손 중지 → 0.75 부손 검지. (GEARS 241 BPM은 0.75·정박이 주손)
+        //  지퍼 CROWN: 4음 덩어리 정박 오 119/120 · 반박 왼 21/22, 1280 BPM 16분 줄도 정박 = 오른손 중지.
+        internal const double HighSixteenthSec = 0.050;
+        internal static bool HighBeat(Note n) { return n != null && n.BeatSec > 0 && n.BeatSec / 4 <= HighSixteenthSec + 1e-9; }
+        // 손을 정할 때 쓰는 박 자리: 고BPM이면 0.25박 앞당긴 자리
+        internal static double PhaseBeat(Note n) { return HighBeat(n) ? n.Beat - 0.25 : n.Beat; }
+        internal static int BeatWindowHand(Note n, int main) { return BeatWindowHand(PhaseBeat(n), main); }
+        static int ZonePhaseOf(Note n) { return HighBeat(n) ? 0 : ZonePhase; }
+
         internal static int BeatWindowHand(double beat, int main)
         {
             if (double.IsNaN(beat) || double.IsInfinity(beat)) return -1;
@@ -554,7 +565,7 @@ namespace TabeopMacro.Core
             double x = bt / q;
             if (Math.Abs(x - Math.Round(x)) > 0.15) return -1;   // 칸에 안 맞는 자리
             // 박 안 위치로 손 (3.0.5): 8분은 정박 주손 · 반박 부손 그대로, 16분은 박 직전(0.75)·박 = 주손, 0.25·반박 = 부손
-            int bh = BeatWindowHand(bt, main);
+            int bh = BeatWindowHand(notes[unit.Start], main);
             if (layout.Inner[bh].Count == 0) return -1;
             double t = unit.Time;
             if (t - handAt[bh] < o.FingerSecOf(bh) && handAt[1 - bh] < handAt[bh] && layout.Inner[1 - bh].Count > 0) return 1 - bh;
@@ -1147,7 +1158,7 @@ namespace TabeopMacro.Core
             {
                 // 박에 맞추지 않은 트릴(짧은 3음 트릴 등)은 첫 묶음 손을 첫 음의 박 안 위치로 (3.0.5, 지퍼 GEARS OF FATE:
                 //  32분 3음씩 끊어 치는 곳을 박·박 직전에서 시작하면 오른손, 0.25·반박에서 시작하면 왼손 쓸기)
-                int wh = BeatWindowHand(notes[units[tr.A].Start].Beat, main);
+                int wh = BeatWindowHand(notes[units[tr.A].Start], main);
                 long gs = FloorDiv(TrillStep(notes[units[tr.A].Start], tr, 0), size);
                 List<int> kw = TrillKeys(layout, tr, (int)(((gs % 4) + 4) % 4), size, main, o);
                 if (wh >= 0 && kw.Count > 0 && layout.Hand[kw[0]] != wh && layout.Inner[wh].Count > 0) flipIdx = step;
@@ -1229,7 +1240,7 @@ namespace TabeopMacro.Core
         static long TrillStep(Note note, TrillRun tr, int k)
         {
             // 16비트 4음 트릴은 4구간 흐름처럼 박 직전 16분이 주손 머리 (3.0.5, 지퍼 GEARS OF FATE)
-            return tr.OnBeat ? (long)Math.Round(note.Beat * tr.Class / 4.0) + (tr.Size == 4 && tr.Class == 16 ? ZonePhase : 0) : k;
+            return tr.OnBeat ? (long)Math.Round(note.Beat * tr.Class / 4.0) + (tr.Size == 4 && tr.Class == 16 ? ZonePhaseOf(note) : 0) : k;
         }
 
         // 트릴 묶음 하나의 키 = 질주 3연타 / 4연타의 그 빠르기 키
@@ -1376,7 +1387,7 @@ namespace TabeopMacro.Core
             string head = aligned ? "16비트 4구간" : TierLabel(4, o.Style);
 
             // 시작 손: 앞 동작의 손이 막 움직였으면(손가락 회복 안쪽) 그 반대 손부터. 박에 맞출 때는 두 손 역할을 바꾼다.
-            int firstPos = aligned ? Mod4((long)Math.Round(notes[units[a].Start].Beat * 4) + ZonePhase) : 0;
+            int firstPos = aligned ? Mod4((long)Math.Round(notes[units[a].Start].Beat * 4) + ZonePhaseOf(notes[units[a].Start])) : 0;
             int shift = 0;
             // 박에 맞춘 구간은 박 칸이 손을 정한다 (3.0.5): 구간 전체를 뒤집지 않고, 막 친 손이면 음마다 아래에서 반대 손으로
             if (!aligned && lastHand >= 0 && units[a].Time - handAt[lastHand] < o.FingerSec && layout.Hand[cyc[firstPos]] == lastHand) shift = 2;
@@ -1409,7 +1420,7 @@ namespace TabeopMacro.Core
                     int e = sweepEnd[k - a];
                     int total = 0;
                     for (int q = k; q <= e; q++) total += units[q].Count;
-                    int sh = BeatWindowHand(notes[unit.Start].Beat, main);
+                    int sh = BeatWindowHand(notes[unit.Start], main);
                     // 2키기반 쓸기는 박 위치와 상관없이 주손 머리 (3.0.8, PP67: 질주·쓸기 머리는 거의 늘 오른손 롤, 끝은 부손이라 다음 질주도 주손).
                     //  주손이 막 쳤으면 아래에서 반대 손
                     if (o.TwoKeyRuns && layout.Inner[main].Count > 0) sh = main;
@@ -1494,7 +1505,7 @@ namespace TabeopMacro.Core
                     // 16분 칸에서 벗어난 음(셋잇단 등)은 반올림한 칸이 아니라 차례대로 (3.0.5: 박 위상을 바꾸니 Phantigma 103초 1/12박 음이
                     //  막 친 손으로 가서 한 키를 20ms 만에 다시 눌렀다)
                     double bx = notes[unit.Start].Beat * 4;
-                    pos = Math.Abs(bx - Math.Round(bx)) < 0.08 || k == a ? Mod4(A + ZonePhase + shift) : seqPos;
+                    pos = Math.Abs(bx - Math.Round(bx)) < 0.08 || k == a ? Mod4(A + ZonePhaseOf(notes[unit.Start]) + shift) : seqPos;
                     // 동타+1키(이어지든 혼자든)는 그 손 머리 자리에서 시작 (정박 동타 = 오른손 롤, 사용자 규칙 약중 → 검)
                     if (m >= 2 && (roll[k] || ChordHead(units, k, b, o)) && pos % 2 == 1) pos -= 1;
                 }
@@ -1502,7 +1513,7 @@ namespace TabeopMacro.Core
                 {
                     pos = seqPos;
                     // 박 안 위치로 손 (3.0.5): 차례로 온 자리가 그 칸의 손이 아니면 그 손 머리부터
-                    int wh = BeatWindowHand(notes[unit.Start].Beat, main);
+                    int wh = BeatWindowHand(notes[unit.Start], main);
                     if (wh >= 0 && layout.Hand[cyc[pos]] != wh) pos = layout.Hand[cyc[0]] == wh ? 0 : 2;
                     if (m >= 2 && (roll[k] || ChordHead(units, k, b, o)) && pos % 2 == 1) pos = wh >= 0 ? pos - 1 : (pos + 1) % 4;   // 동타+1키는 머리 자리에서 시작
                 }
@@ -1549,7 +1560,7 @@ namespace TabeopMacro.Core
                     bool winPair = false;
                     if (m == 2 && WindowChordPair(notes, units, k, b, roll, o))
                     {
-                        int wh = BeatWindowHand(notes[unit.Start].Beat, main);
+                        int wh = BeatWindowHand(notes[unit.Start], main);
                         winPair = wh >= 0 && layout.Inner[wh].Count > 0 && t - handAt[wh] >= o.HandSecOf(wh) - 1e-9
                             && !(prevK >= 0 && prevHand == wh && t - units[prevK].Time < o.FingerSec);
                         if (winPair) hand = wh;
@@ -1876,7 +1887,7 @@ namespace TabeopMacro.Core
             if (Math.Abs(b1 - b0 - 0.25) > 0.03) return false;
             double x = b0 * 4;
             if (Math.Abs(x - Math.Round(x)) > 0.15) return false;
-            return BeatWindowHand(b0, 1) == BeatWindowHand(b1, 1);
+            return BeatWindowHand(notes[units[k].Start], 1) == BeatWindowHand(notes[units[k + 1].Start], 1);
         }
 
         // 동타+1키 롤 머리가 될 동타 (2·3동타 바로 뒤 한 손가락 간격 안에 홑음)
@@ -1893,7 +1904,7 @@ namespace TabeopMacro.Core
             bool group = nx > b                                   // 구간 바로 뒤 = 트릴·질주 시작
                 || sweepEnd[nx - a] > nx
                 || (units[nx].Count >= 2 && units[nx].Count <= 4 && (ChordChain(units, nx, a, b) || roll[nx] || ChordHead(units, nx, b, o)));
-            return group ? BeatWindowHand(notes[units[nx].Start].Beat, main) : -1;
+            return group ? BeatWindowHand(notes[units[nx].Start], main) : -1;
         }
 
         static bool AnyHold(List<Note> notes, Unit u)
@@ -1938,13 +1949,13 @@ namespace TabeopMacro.Core
                 if (an <= curA) an = curA + 1;
                 if (an != curA + 1) return 0;
                 if (cur.Count >= 2) return nx.Count;   // 동타 머리 바로 다음 16분은 그 손 꼬리 (동타+1키 롤은 박 칸보다 우선, 사용자 규칙)
-                nextPos = Mod4(an + ZonePhase + shift);
+                nextPos = Mod4(an + ZonePhaseOf(notes[nx.Start]) + shift);
             }
             else
             {
                 nextPos = (pos + 1) % 4;
                 if (cur.Count >= 2) return nx.Count;
-                int wn = BeatWindowHand(notes[nx.Start].Beat, layout.Hand[cyc[0]]);
+                int wn = BeatWindowHand(notes[nx.Start], layout.Hand[cyc[0]]);
                 if (wn >= 0 && wn != hand) return 0;   // 다음 홑음이 다른 손 칸이면 롤이 아님 (3.0.5)
             }
             if (nextPos % 2 != 1 || layout.Hand[cyc[nextPos]] != hand) return 0;
@@ -2316,6 +2327,75 @@ namespace TabeopMacro.Core
         // 빠른 2동타 모양 (사용자 규칙, 3.0.1에서 다시 확인): 같은 손이 손속을 넘겨 다시 동타를 칠 때만
         // 중지+약지 / 검지+엄지 짝을 번갈아. 밖안이면 약지+중지 순서.
         static readonly Role[][] stackedPairs = { new[] { Role.Middle, Role.Ring }, new[] { Role.Index, Role.Thumb1 } };
+
+        // ---- 고BPM 반 박 칸 (3.0.17, 지퍼 QuomodocunquizE CROWN, 사용자 "이건 bpm차이라서 고bpm일때 저패턴이면 이렇게 하는걸로 하자") ----
+        //  곡 BPM 300 이상(16분 1200 이상)의 4키 흐름에서 반 박 칸마다 한 손이 그 칸 음을 한 번에 밖안으로 쓴다:
+        //  정박 칸(0~0.5) = 주손(오른손), 반박 칸(0.5~1) = 부손. 칸 음 수만큼 그 손 키 (2음 중검 · 3음 약중검 · 4음 소약중검 · 5음 +엄지 · 6음 +엄지2 …).
+        //  지퍼(왼손 주손, 좌우 바꿔 봄): 4음 덩어리 정박 오 119/120 · 반박 왼 21/22, 정박 4동타 + 0.25 2동타 = 한 손 6키, 박 앞 32분 3음 = 부손 약중검,
+        //  1280 BPM 16분 = 정박 오 중 → 0.25 오 검 → 반박 왼 중 → 0.75 왼 검. 비어 있지 않은 칸이 3개 넘게 이어지고, 칸 시작이 1/8박 칸에 맞는 줄만
+        //  (셋잇단은 그대로). 칸에 8음 넘게 있으면 그 칸은 그대로. 비트 짝·홀드·폭타 음과 곡 BPM 395 넘는 곳은 그대로
+        const int HighCellRollBase = 9000000;
+        internal static void HighBeatCells(List<Note> notes, Layout layout, FingerOptions o, Plan plan)
+        {
+            int n = notes.Count;
+            int main = layout.Inner[o.MainHand].Count > 0 ? o.MainHand : 1 - o.MainHand;
+            if (layout.Inner[1 - main].Count == 0) return;
+            // 같은 손이 한 박마다 돌아오므로 한 박이 손가락 회복의 1.25배(약 150ms, 곡 BPM 395)보다 짧으면 쓰지 않는다
+            //  (그보다 빠른 곳은 동타 여러개 오 오 왼 왼 · 3음 묶음 번갈기 · 폭타 같은 예전 규칙). 폭타 음은 폭타 규칙 그대로
+            Func<int, bool> cand = i => HighBeat(notes[i]) && !double.IsNaN(notes[i].Beat) && notes[i].BeatSec >= 1.25 * o.FingerSec - 1e-9
+                && notes[i].Tier >= 4 && !notes[i].IsHold && notes[i].Group < 0 && !notes[i].Barrage;
+            Func<int, long> cell = i => (long)Math.Floor((notes[i].Beat + 0.01) * 2);
+            int a = 0;
+            while (a < n)
+            {
+                if (!cand(a)) { a++; continue; }
+                int b = a;
+                while (b + 1 < n && cand(b + 1) && cell(b + 1) - cell(b) <= 1 && cell(b + 1) >= cell(b)) b++;
+                // [a, b]: 칸이 끊기지 않고 이어지는 후보 음들 → 칸으로 나눈다
+                var cells = new List<int[]>();
+                for (int i = a; i <= b;)
+                {
+                    int j = i;
+                    while (j + 1 <= b && cell(j + 1) == cell(i)) j++;
+                    cells.Add(new[] { i, j });
+                    i = j + 1;
+                }
+                // 칸 첫 음이 1/8박 칸에 맞는 비율 (셋잇단이면 반박 칸 첫 음이 0.67박이라 빠진다. 사이에 끼는 불규칙한 음은 괜찮다:
+                //  CROWN 35.36·35.40초 0.58·0.79박 음도 지퍼는 반박 칸 손)
+                int starts = cells.Count, onGrid = 0;
+                foreach (int[] c in cells)
+                {
+                    double x = notes[c[0]].Beat * 8;
+                    if (Math.Abs(x - Math.Round(x)) < 0.12) onGrid++;
+                }
+                if (cells.Count >= 3 && onGrid >= 0.65 * starts)
+                {
+                    foreach (int[] c in cells)
+                    {
+                        int m = c[1] - c[0] + 1;
+                        int hand = cell(c[0]) % 2 == 0 ? main : 1 - main;
+                        if (m > 8 || m > layout.ByPriority[hand].Count) continue;   // 폭타 칸은 폭타 규칙
+                        List<int> slots = OneHand(layout, hand, m, o.Style);
+                        if (slots.Count < m) continue;
+                        bool same = true;
+                        for (int q = 0; q < m && same; q++) same = notes[c[0] + q].Proposed == slots[q];
+                        int id = HighCellRollBase + c[0];
+                        for (int q = 0; q < m; q++)
+                        {
+                            Note note = notes[c[0] + q];
+                            Propose(note, slots[q], layout);
+                            note.RollId = id;
+                            note.RollTail = q > 0;
+                            note.Tier = Math.Max(4, note.Tier);
+                            note.Wiper = note.Barrage && m >= 4;
+                            note.Label = "반 박 쓸기 " + m + "음 · " + Patterns.HandName(hand) + " " + Patterns.RoleName(layout.Roles[slots[q]]);
+                        }
+                        if (!same) plan.HighCells += m;
+                    }
+                }
+                a = b + 1;
+            }
+        }
 
         // 한 손이 쓸고 난 바로 뒤 동타는 반대 손 (3.0.14, 사용자 "8키로 와이퍼 한후 동타나올때 한손 6키로 처리하는데 이건 반대손 동타로 처리하게 해줘",
         //  Sentinel 6.3초: 왼손이 32비트 8키 짝 약 → 중 → 검 → 엄을 쓸고 32ms 뒤 동타 검중까지 왼손). 짝은 손을 정한 뒤에 다시 정해서
