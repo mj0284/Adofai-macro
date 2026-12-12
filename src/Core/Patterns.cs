@@ -21,6 +21,13 @@ namespace TabeopMacro.Core
             public Motion(bool main, Role a, Role b) { Main = main; A = a; B = b; }
         }
 
+        // 2키기반 설정의 4키 폭타 (3.0.14): 손마다 중지 → 검지, 주손 먼저
+        public static readonly Motion[] Four =
+        {
+            new Motion(true, Role.Middle, Role.Index),
+            new Motion(false, Role.Middle, Role.Index),
+        };
+
         public static readonly Motion[] Six =
         {
             new Motion(true, Role.Ring, Role.Middle),
@@ -66,6 +73,7 @@ namespace TabeopMacro.Core
         {
             switch (keys)
             {
+                case 4: return Four;
                 case 6: return Six;
                 case 8: return EightOutIn;
                 case 12: return Twelve;
@@ -122,13 +130,26 @@ namespace TabeopMacro.Core
 
             int perBeat = beatClass / 4;
             int keys = beatClass == 24 ? 6 : beatClass == 32 ? 8 : beatClass == 48 ? 12 : 16;
-            bool escalated = false;
-            while (!Feasible(Table(keys, o.Style), g, layout, o, main))
+            int tableKeys = keys;
+            // 2키기반 설정은 손속 안에서 가장 적은 키 (3.0.14 사용자 "6키나 8키나 12키나 16키 사용하는 구간에서 3키나 4키 6키나 8키 폭타로 넘겼을때
+            //  손속 안넘으면 그걸 우선으로 해"): 짝수 비트는 4키(손마다 중 → 검) → 8키 → 16키, 셋잇단 비트는 6키 → 12키.
+            //  같은 손가락은 회복의 절반까지 (2키기반 규칙)
+            double recF = 1.0;
+            if (o.TwoKeyRuns)
             {
-                if (keys == 6) keys = 12;
+                bool triplet = beatClass % 3 == 0;
+                keys = triplet ? 6 : 4;
+                recF = 0.5;
+            }
+            bool escalated = false;
+            // 4키는 한 손이 두 음을 치고 세 간격 뒤에 다시 (손 간격)
+            while (!Feasible(Table(keys, o.Style), g, layout, o, main, recF) || (keys == 4 && 3 * g < o.HandSec - 1e-9))
+            {
+                if (keys == 4) keys = 8;
+                else if (keys == 6) keys = 12;
                 else if (keys == 8) keys = 16;
                 else return; // 16키로도 손속을 넘으면 일반 동시입력에 맡긴다
-                escalated = true;
+                escalated = keys > tableKeys;
             }
 
             Motion[] motions = Table(keys, o.Style);
@@ -197,7 +218,7 @@ namespace TabeopMacro.Core
         }
 
         // 손속(같은 손 동작 간격)과 손가락 회복을 지킬 수 있는지, 필요한 키가 다 있는지
-        public static bool Feasible(Motion[] motions, double g, Layout layout, FingerOptions o, int main)
+        public static bool Feasible(Motion[] motions, double g, Layout layout, FingerOptions o, int main, double recF = 1.0)
         {
             int c = motions.Length;
             for (int h = 0; h < 2; h++)
@@ -210,7 +231,7 @@ namespace TabeopMacro.Core
                     at.Add(i);
                     if (layout.SlotOf[hand, (int)motions[i].A] < 0 || layout.SlotOf[hand, (int)motions[i].B] < 0) return false;
                     // 같은 키는 한 주기에 한 번: 주기 길이가 손가락 회복보다 짧으면 안 된다
-                    if (c * 2 * g < Math.Max(o.RecoveryOf(motions[i].A, hand), o.RecoveryOf(motions[i].B, hand)) - 1e-9) return false;
+                    if (c * 2 * g < recF * Math.Max(o.RecoveryOf(motions[i].A, hand), o.RecoveryOf(motions[i].B, hand)) - 1e-9) return false;
                 }
                 if (at.Count == 0) continue;
                 // 같은 손이 바로 이어 치는 두 동작(약중 → 검엄)은 롤 한 번이라 그 사이는 손속을 보지 않는다.
