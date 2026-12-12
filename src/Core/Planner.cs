@@ -17,12 +17,40 @@ namespace TabeopMacro.Core
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
             Strikes.AssignKeys(plan.Notes, layout, o, plan); // 묶음마다 실제 키
             FixLoneThumbs(plan, layout, o);                  // 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (사용자 규칙 3.0)
+            FixSinglePalms(plan, layout, o);                 // 손날은 둘 다 쓰거나 안 쓴다, 한 손 7키 = 손가락 4 + 엄지 + 손날 둘 (사용자 규칙 3.0.15)
             ThumbAfterIndex(plan, layout, o, false);         // 엄지는 검지 바로 뒤에 (사용자 규칙 3.0.14)
             FixFingerGaps(plan, layout, o);                  // 손 동작의 손가락은 검지부터 빈틈없이 (사용자 규칙 3.0.12)
             ThumbAfterIndex(plan, layout, o, true);          // 검지부터 고치며 새로 생긴 검지 뒤로도 엄지를
+            FixSinglePalms(plan, layout, o);                 // 엄지 차례를 돌리며 동타에 손날 하나가 끼면 다시
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
+            CountBeyondKeys(plan, layout, o);
             return plan;
+        }
+
+        // 16키로도 사람 손속을 못 지키는 곳 (3.0.15, 사용자 "16키폭타로도 처리를 못하는 맵이면 더많은 키가 필요하다고 뜨고 맵이 안돌아가게 해줘"):
+        //  손 속도 초과로 친 타격의 음, 한 타격 안에서 같은 키를 다시 누르는 음(동시입력 재입력), 같은 키를 그 손가락 회복의 절반 안에 다시 누르는 음
+        static void CountBeyondKeys(Plan plan, Layout layout, FingerOptions o)
+        {
+            List<Note> notes = plan.Notes;
+            var last = new double[layout.Count];
+            for (int s = 0; s < layout.Count; s++) last[s] = double.NegativeInfinity;
+            var order = new List<int>();
+            for (int i = 0; i < notes.Count; i++) if (notes[i].Slot >= 0) order.Add(i);
+            order.Sort((a, b) => { int c = notes[a].Press.CompareTo(notes[b].Press); return c != 0 ? c : a.CompareTo(b); });
+            foreach (int i in order)
+            {
+                Note n = notes[i];
+                bool cap = n.Strike >= 0 && plan.Strikes[n.Strike].CapBroken;
+                bool round = n.Round > 0;
+                double half = 0.5 * o.RecoveryOf(layout.Roles[n.Slot], layout.Hand[n.Slot]);
+                bool fast = n.Press - last[n.Slot] < half - 1e-9;
+                last[n.Slot] = n.Press;
+                if (cap) plan.BeyondCap++;
+                if (round) plan.BeyondRound++;
+                if (fast) plan.BeyondRepress++;
+                if ((cap || round) && plan.BeyondFirst < 0) plan.BeyondFirst = i;
+            }
         }
 
         static void Summarize(Plan plan)
@@ -58,6 +86,7 @@ namespace TabeopMacro.Core
             if (plan.SyncedGroups > 0) parts.Add("레인 정렬 " + plan.SyncedGroups + "묶음" + (plan.WiperGroups > 0 ? " (와이퍼 " + plan.WiperGroups + ")" : ""));
             if (plan.LoneThumbFixes > 0) parts.Add("혼자 쓰던 엄지·손날 → 손가락 " + plan.LoneThumbFixes);
             if (plan.FingerGapFixes > 0) parts.Add("검지부터 이어 고침 " + plan.FingerGapFixes + (plan.FingerGapLeft > 0 ? " (홀드로 못 고침 " + plan.FingerGapLeft + ")" : ""));
+            if (plan.PalmFixes > 0) parts.Add("손날 하나 → 고침 " + plan.PalmFixes + (plan.PalmLeft > 0 ? " (못 고침 " + plan.PalmLeft + ")" : ""));
             if (plan.ThumbReorders > 0) parts.Add("엄지를 검지 뒤로 " + plan.ThumbReorders + (plan.ThumbOrderLeft > 0 ? " (못 바꿈 " + plan.ThumbOrderLeft + ")" : ""));
             if (plan.ChordMoves > 0) parts.Add("쓸기 뒤 동타 반대 손 " + plan.ChordMoves + "음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
@@ -456,6 +485,113 @@ namespace TabeopMacro.Core
                 if (notes[i].Sync >= 0 && up >= u.Up) continue;   // 묶음에선 줄이기만 (검지 뒤에 누른 엄지는 이미 짧다)
                 u.Up = up;
                 u.FixedUp = true;
+            }
+        }
+
+        // 손날은 둘 다 쓰거나 안 쓴다 (3.0.15, 사용자 "한손7키를 치려면 손날 2키에 엄지 1키로 쳐야해 손날은 무조건 2키 손날 1키는 치지못하게"):
+        //  한 손 동작(Motions)에 손날 키가 하나만 나오거나, 한 순간에 같이 누르는 동타에 손날이 하나만 끼면 고친다.
+        //  그 묶음이 손가락 4 + 엄지 + 엄지2 + 손날 하나(7키)면 엄지2 → 다른 손날 (7키 = 엄지 하나 + 손날 둘),
+        //  아니면 그 손날을 그 묶음에서 안 쓴 손가락·엄지(같은 키를 회복의 절반 안에 다시 누르지 않는 것)로. 못 고치면 그대로 (Plan.PalmLeft)
+        static void FixSinglePalms(Plan plan, Layout layout, FingerOptions o)
+        {
+            List<Note> notes = plan.Notes;
+            var bySlot = new List<int>[layout.Count];
+            for (int s = 0; s < layout.Count; s++) bySlot[s] = new List<int>();
+            for (int i = 0; i < notes.Count; i++) if (notes[i].Slot >= 0) bySlot[notes[i].Slot].Add(i);
+            Func<int, bool> isPalm = s => layout.Roles[s] == Role.Palm1 || layout.Roles[s] == Role.Palm2;
+            // 음 i를 키 s로 옮겨도 되나: 같은 타격이 그 키를 안 쓰고, 그 키를 회복의 절반 안에 누르는 다른 음이 없다
+            Func<int, int, bool> canMove = (i, s) =>
+            {
+                Note n = notes[i];
+                if (n.IsHold) return false;
+                double half = 0.5 * o.RecoveryOf(layout.Roles[s], layout.Hand[s]);
+                foreach (int j in bySlot[s])
+                {
+                    if (j == i) continue;
+                    if ((n.Strike >= 0 && notes[j].Strike == n.Strike) || Math.Abs(notes[j].Time - n.Time) < half - 1e-9) return false;
+                    if (notes[j].IsHold && notes[j].Time <= n.Time && n.Time < notes[j].Release + 0.002) return false;
+                }
+                return true;
+            };
+            Action<int, int> move = (i, s) => { bySlot[notes[i].Slot].Remove(i); notes[i].Slot = s; bySlot[s].Add(i); };
+            var units = new List<List<int>>();
+            foreach (List<int> mo in Motions(plan, layout))
+            {
+                units.Add(mo);
+                // 한 순간에 같이 누르는 동타 (타격 안 음들이 동시입력 간격 안)
+                var byStrike = new Dictionary<int, List<int>>();
+                foreach (int i in mo) { if (notes[i].Strike < 0) continue; List<int> l; if (!byStrike.TryGetValue(notes[i].Strike, out l)) byStrike[notes[i].Strike] = l = new List<int>(); l.Add(i); }
+                foreach (List<int> st in byStrike.Values)
+                {
+                    if (st.Count < 2 || st.Count == mo.Count) continue;
+                    double t0 = double.PositiveInfinity, t1 = double.NegativeInfinity;
+                    foreach (int i in st) { t0 = Math.Min(t0, notes[i].Time); t1 = Math.Max(t1, notes[i].Time); }
+                    if (t1 - t0 <= o.SimulGapSec + 1e-9) units.Add(st);   // 한 순간에 같이 누르는 것만 (폭타 줄의 12ms 음은 동작 단위로 본다)
+                }
+            }
+            // 동타를 고치면 그 동작이 다시 손날 하나가 될 수 있어 몇 번 되풀이한다. 남은 것은 Plan.PalmLeft
+            Func<List<int>, int> onePalm = u =>
+            {
+                int x = -1;
+                foreach (int i in u)
+                {
+                    int s = notes[i].Slot;
+                    if (!isPalm(s)) continue;
+                    if (x < 0) x = s; else if (x != s) return -1;
+                }
+                return x;
+            };
+            for (int pass = 0; pass < 3; pass++)
+            {
+                bool changed = false;
+                foreach (List<int> u in units)
+                {
+                    int x = onePalm(u);
+                    if (x < 0) continue;
+                    var palms = new List<int>();
+                    var used = new HashSet<int>();
+                    foreach (int i in u) { used.Add(notes[i].Slot); if (notes[i].Slot == x) palms.Add(i); }
+                    int h = layout.Hand[x], y = -1;
+                    foreach (int s in layout.Palms[h]) if (s != x) y = s;
+                    int th2 = layout.SlotOf[h, (int)Role.Thumb2];
+                    // 7키 (손가락 4 + 엄지 + 엄지2 + 손날 하나): 엄지2 → 다른 손날
+                    if (used.Count == 7 && y >= 0 && th2 >= 0 && used.Contains(th2) && !used.Contains(y))
+                    {
+                        var t2 = new List<int>();
+                        foreach (int i in u) if (notes[i].Slot == th2) t2.Add(i);
+                        bool ok = true;
+                        foreach (int i in t2) ok &= canMove(i, y);
+                        if (ok) { foreach (int i in t2) move(i, y); plan.PalmFixes += t2.Count; changed = true; continue; }
+                    }
+                    // 손날 → 이 묶음에서 안 쓴 손가락·엄지 (다 옮길 수 있을 때만)
+                    var plan2 = new List<int>();
+                    var taken = new HashSet<int>(used);
+                    foreach (int i in palms)
+                    {
+                        int best = -1;
+                        foreach (int s in layout.HandSet(h, 6)) if (!taken.Contains(s) && !isPalm(s) && canMove(i, s)) { best = s; break; }
+                        if (best < 0) { plan2 = null; break; }
+                        plan2.Add(best);
+                        taken.Add(best);
+                    }
+                    if (plan2 == null) continue;
+                    for (int k = 0; k < palms.Count; k++) move(palms[k], plan2[k]);
+                    plan.PalmFixes += palms.Count;
+                    changed = true;
+                }
+                if (!changed) break;
+            }
+            plan.PalmLeft = 0;
+            foreach (List<int> u in units) if (onePalm(u) >= 0) plan.PalmLeft++;
+            foreach (Strike st in plan.Strikes)
+            {
+                st.UsesThumb = st.UsesPalm = false;
+                foreach (int i in st.Notes)
+                {
+                    Role r = layout.Roles[notes[i].Slot];
+                    if (r == Role.Thumb1 || r == Role.Thumb2) st.UsesThumb = true;
+                    if (r == Role.Palm1 || r == Role.Palm2) st.UsesPalm = true;
+                }
             }
         }
 

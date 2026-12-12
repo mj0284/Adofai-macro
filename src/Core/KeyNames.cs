@@ -132,6 +132,23 @@ namespace TabeopMacro.Core
 
         public int Count { get { return Vk.Count; } }
 
+        // 한 손 n키 (3.0.15, 사용자 "한손7키를 치려면 손날 2키에 엄지 1키로 쳐야해 손날은 무조건 2키 손날 1키는 치지못하게"):
+        //  쓰는 순서 앞에서 n개(검 중 약 소 엄지 엄지2 손날1 손날2)인데, 7키는 엄지2 대신 손날 둘 (손날은 둘 다 쓰거나 안 쓴다)
+        public List<int> HandSet(int h, int n)
+        {
+            var r = new List<int>();
+            if (n == 7 && Inner[h].Count == 4 && Thumbs[h].Count >= 1 && Palms[h].Count == 2)
+            {
+                r.AddRange(Inner[h]);
+                r.Add(Thumbs[h][0]);
+                r.AddRange(Palms[h]);
+                return r;
+            }
+            List<int> pr = ByPriority[h];
+            for (int i = 0; i < Math.Min(n, pr.Count); i++) r.Add(pr[i]);
+            return r;
+        }
+
         // 안쪽(다른 손 쪽)부터의 위치: 검지, 엄지, 중지, 약지, 소지, 손날 (밖안 롤은 이 역순)
         public static int SpatialRank(Role r)
         {

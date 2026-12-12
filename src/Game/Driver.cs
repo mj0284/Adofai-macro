@@ -15,6 +15,7 @@ namespace TabeopMacro.Game
         public string LastSummary = "";
         public string LayoutError = "";
         public string ChatterWarning = "";
+        public string MoreKeysWarning = "";   // 16키로도 손속을 못 지키는 맵 (3.0.15): 재생하지 않는다
 
         Plan plan;
         Layout layout;
@@ -103,7 +104,7 @@ namespace TabeopMacro.Game
                 {
                     // 켜져 있으면 시작 전에 맵 전체의 입력 시각을 미리 계산해 둔다 (시작하는 순간 멈칫하지 않게)
                     if (!session && !paused && EnsurePlan(pitch, s, cond))
-                        Stop("준비됨 · 입력 " + plan.Notes.Count + "개 시각 계산 끝 (" + state + ")");
+                        Stop(MoreKeysWarning.Length > 0 ? "재생 안 함 · 더 많은 키가 필요한 맵" : "준비됨 · 입력 " + plan.Notes.Count + "개 시각 계산 끝 (" + state + ")");
                     else Stop(paused ? "일시정지" : "대기 (" + state + ")");
                     lastReal = real;
                     return true;
@@ -133,6 +134,8 @@ namespace TabeopMacro.Game
         void Begin(double real, double pitch, Settings s, object cond, object ctrl, string state, bool waiting)
         {
             if (!EnsurePlan(pitch, s, cond)) { if (LayoutError.Length == 0) Status = "타일 없음"; return; }
+            // 16키로도 손속을 못 지키는 맵은 치지 않는다 (3.0.15, 사용자 "16키폭타로도 처리를 못하는 맵이면 더많은 키가 필요하다고 뜨고 맵이 안돌아가게 해줘")
+            if (MoreKeysWarning.Length > 0) { Status = "재생 안 함 · 더 많은 키가 필요한 맵"; return; }
 
             // 게임이 알려 주는 지금 타일의 다음 노트부터 친다 (3.0.3). 그 시각이 이미 지났으면 입력 스레드가 바로 누른다.
             // 체크포인트 카운트다운이면 행성 타일이 GCS.checkpointNum과 같아야 시작한다. 타일이 지금 시각과 안 맞으면
@@ -201,6 +204,17 @@ namespace TabeopMacro.Game
                 planFloors = floors; planCount = floors.Count; planPitch = pitch; planLast = last; planSig = sig;
                 LastSummary = plan.Summary;
                 Main.Log(string.Format("계획 생성: 타일 {0}개, {1} ({2}ms, pitch {3})", floors.Count, plan.Summary, watch.ElapsedMilliseconds, pitch));
+                // 16키로도 손속을 못 지키는 곳이 있으면 재생하지 않는다 (발키를 넣기 전까지)
+                MoreKeysWarning = "";
+                if (plan.NeedsMoreKeys)
+                {
+                    Note f = plan.BeyondFirst >= 0 ? plan.Notes[plan.BeyondFirst] : null;
+                    MoreKeysWarning = "더 많은 키가 필요한 맵: 16키로도 손속을 못 지키는 입력 " + plan.BeyondTotal + "개"
+                        + (f != null ? " (처음: 타일 " + f.Tile + ", " + TimeSpan.FromSeconds(f.Time).ToString(@"m\:ss\.fff") + ")" : "")
+                        + " · 이 맵은 재생하지 않음";
+                    Main.Log("⚠ " + MoreKeysWarning + " · 손 속도 초과 " + plan.BeyondCap + ", 한 동작 안 재입력 " + plan.BeyondRound
+                        + ", 회복의 절반 안 재입력 " + plan.BeyondRepress);
+                }
                 // 채터 방지 모드가 같은 키의 빠른 재입력을 버리면 그 입력이 빠진다
                 ChatterWarning = "";
                 if (LimiterWatch.ChatterMs > 0 && plan.MinRepressMs < LimiterWatch.ChatterMs)
@@ -352,7 +366,7 @@ namespace TabeopMacro.Game
             if (session && plan != null && note >= 0 && note < plan.Notes.Count) line = "타법: " + plan.Notes[note].Label;
             else if (plan != null) line = "한 손 묶음 " + plan.Simul + "번 · 최대 " + plan.MaxStrike + "키 · 최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms";
             // 게임이 무시할 키가 배치에 있으면 재생 중이 아닐 때 빨갛게 알린다
-            string alert = LimiterWatch.Warning.Length > 0 ? LimiterWatch.Warning : ChatterWarning;
+            string alert = MoreKeysWarning.Length > 0 ? MoreKeysWarning : LimiterWatch.Warning.Length > 0 ? LimiterWatch.Warning : ChatterWarning;
             if (!session && alert.Length > 0)
             {
                 line = "⚠ " + alert;

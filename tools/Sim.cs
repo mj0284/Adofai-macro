@@ -65,6 +65,9 @@ static class Sim { static void Main(string[] a) {
       && ((x.Strike >= 0 && y.Strike == x.Strike) || (x.RollId >= 0 && y.RollId == x.RollId) || (x.Group >= 0 && y.Group == x.Group)));
     if (!ok) { if (lone < 3) Console.WriteLine("  혼자 눌린 엄지·손날: 타일 " + x.Tile + " " + TimeSpan.FromSeconds(x.Time).ToString(@"m\:ss\.fff") + " " + L.Label[x.Slot] + " " + x.Label); lone++; } }
   Console.WriteLine("혼자 눌린 엄지·손날 " + lone);
+  // 3.0.15: 16키로도 손속을 못 지키는 음 (게임에서는 이런 맵은 재생하지 않는다)
+  Console.WriteLine("16키 넘음 " + p.BeyondTotal + " (손 속도 초과 " + p.BeyondCap + ", 타격 안 재입력 " + p.BeyondRound + (p.NeedsMoreKeys ? " → 게임에서 재생 안 함" : "") + ") · 회복 절반 안 재입력 " + p.BeyondRepress
+    + (p.BeyondFirst >= 0 ? " · 처음: 타일 " + n[p.BeyondFirst].Tile + " " + TimeSpan.FromSeconds(n[p.BeyondFirst].Time).ToString(@"m\:ss\.fff") + " " + n[p.BeyondFirst].Label : ""));
   // 검지부터 안 이어진 손 동작 (3.0.12 사용자 규칙: 중만 · 중약 · 검약 같은 동작이 없어야 함)
   { int gapN = 0; var why = new Dictionary<string, int>();
     foreach (int gi in Planner.GapPresses(p, L, o)) { gapN++;

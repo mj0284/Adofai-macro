@@ -5,7 +5,7 @@ namespace TabeopMacro.Core
 {
     // 비트 패턴 타법 (사용자 규칙. 사용자가 알려 준 짝은 그대로, 3.0.1)
     //  - 24비트 → 6키: 주손 약지+중지 → 주손 검지+엄지 → 부손 중지+검지. 한 박 6음 = 짝 3개.
-    //  - 32비트 → 8키 (밖안): 손마다 약지+중지 → 검지+엄지, 주손 먼저. 한 박 8음 = 짝 4개.
+    //  - 32비트 → 8키 (밖안): 손마다 소지+약지 → 중지+검지 (손가락 8개, 3.0.15), 주손 먼저. 한 박 8음 = 짝 4개.
     //  - 6키가 손속을 넘으면 12키(엄지 2키 + 네 손가락): 손마다 소지+약지 / 중지+엄지2 / 엄지+검지, 양손 번갈아.
     //  - 8키가 손속을 넘으면 16키: 손마다 8키를 밖→안으로 쓸기 (소+손날2 → 약+손날1 → 중+엄지2 → 엄지+검), 주손 먼저.
     //  짝마다 손가락이 하나는 들어간다 (엄지·손날은 혼자 쓰지 않는다, 3.0).
@@ -35,13 +35,14 @@ namespace TabeopMacro.Core
             new Motion(false, Role.Middle, Role.Index),
         };
 
-        // 32비트 8키 (밖안, 사용자 규칙): 손마다 약지+중지 → 검지+엄지 (바깥 손가락부터)
+        // 32비트 8키 (밖안): 손마다 소지+약지 → 중지+검지, 손가락 8개 (3.0.15 사용자 "BPM이 일정한 8키질주는 엄지말고 손가락 8개로 치게 해줘".
+        //  3.0.1~3.0.14는 손마다 약지+중지 → 검지+엄지)
         public static readonly Motion[] EightOutIn =
         {
-            new Motion(true, Role.Ring, Role.Middle),
-            new Motion(true, Role.Index, Role.Thumb1),
-            new Motion(false, Role.Ring, Role.Middle),
-            new Motion(false, Role.Index, Role.Thumb1),
+            new Motion(true, Role.Pinky, Role.Ring),
+            new Motion(true, Role.Middle, Role.Index),
+            new Motion(false, Role.Pinky, Role.Ring),
+            new Motion(false, Role.Middle, Role.Index),
         };
 
         public static readonly Motion[] Twelve =

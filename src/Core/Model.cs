@@ -88,6 +88,13 @@ namespace TabeopMacro.Core
         public int ChordMoves;       // 한 손이 쓸고 난 바로 뒤 동타를 반대 손으로 옮긴 음 수 (3.0.14)
         public int ThumbReorders;    // 검지 앞에 붙은 엄지를 검지 뒤로 돌린 수 (3.0.14)
         public int ThumbOrderLeft;   // 같은 키 재입력·회복 때문에 검지 앞에 그대로 둔 엄지 수 (3.0.14)
+        public int PalmFixes;        // 손날 하나만 쓰던 것을 고친 음 수 (3.0.15)
+        public int PalmLeft;         // 손날 하나만 쓰는데 못 고친 묶음 수 (3.0.15)
+        // 16키로도 사람 손속을 못 지키는 음 (3.0.15): 손 속도 초과 타격 · 한 타격 안 재입력 · 같은 키를 회복의 절반 안에 다시
+        //  재생을 막는 것은 손 속도 초과·한 타격 안 재입력(16키로도 손이 못 따라감)만. 회복의 절반 안 재입력은 타법을 더 고치면 피할 수 있는 곳이 많아 알리기만
+        public int BeyondCap, BeyondRound, BeyondRepress, BeyondFirst = -1;
+        public int BeyondTotal { get { return BeyondCap + BeyondRound; } }
+        public bool NeedsMoreKeys { get { return BeyondTotal > 0; } }
         public int FingerGapLeft;    // 홀드 때문에 못 고친 동작 수
         public double MinRepressMs = double.PositiveInfinity; // 같은 키를 다시 누르는 가장 짧은 간격 (누름→누름). 채터 방지 모드가 이보다 길면 입력이 빠진다
     }

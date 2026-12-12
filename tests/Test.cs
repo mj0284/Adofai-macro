@@ -56,6 +56,10 @@ static class Test
         // 3.0.14 사용자 "엄지는 검지이후에 쳐서 검지보다 빨리 떼게": 같은 타격·롤·짝에서 엄지가 검지보다 먼저 눌리지 않는다
         int thumbFirst = ThumbBeforeIndex(p, o).Count;
         Check(thumbFirst <= p.ThumbOrderLeft, name + " 검지보다 먼저 누른 엄지 " + thumbFirst);
+        // 3.0.15 사용자 "손날은 무조건 2키 손날 1키는 치지못하게": 한 손 동작·같이 누르는 동타에 손날 키가 하나만 나오지 않는다
+        string palmEx;
+        int onePalm = SinglePalmUnits(p, o, out palmEx);
+        Check(onePalm <= p.PalmLeft, name + " 손날 하나만 쓴 동작 " + onePalm + " " + palmEx);
 
         double E = o.EffectiveErrorSec;
         foreach (var s in p.Strikes)
@@ -103,6 +107,29 @@ static class Test
             if (after && !before) res.Add(ord[a]);
         }
         return res;
+    }
+
+    static int SinglePalmUnits(Plan p, FingerOptions o, out string ex)
+    {
+        ex = "";
+        int c = 0;
+        Func<int, bool> palm = i => L.Roles[p.Notes[i].Slot] == Role.Palm1 || L.Roles[p.Notes[i].Slot] == Role.Palm2;
+        foreach (var mo in Planner.Motions(p, L))
+        {
+            var units = new List<List<int>> { mo };
+            foreach (var g in mo.Where(i => p.Notes[i].Strike >= 0).GroupBy(i => p.Notes[i].Strike))
+            {
+                var st = g.ToList();
+                if (st.Count >= 2 && st.Count < mo.Count && st.Max(i => p.Notes[i].Time) - st.Min(i => p.Notes[i].Time) <= o.SimulGapSec + 1e-9) units.Add(st);
+            }
+            foreach (var u in units)
+                if (u.Where(palm).Select(i => p.Notes[i].Slot).Distinct().Count() == 1)
+                {
+                    c++;
+                    if (ex == "") ex = string.Join(" ", u.Select(i => L.Label[p.Notes[i].Slot])) + " t=" + p.Notes[u[0]].Time.ToString("F3") + " " + p.Notes[u[0]].Label;
+                }
+        }
+        return c;
     }
 
     static string Keys(Plan p)
@@ -606,7 +633,7 @@ static class Test
             Check(lead.Rolls == 0, "1키가 다음 동타에 더 가까우면 롤이 아님 " + lead.Rolls);
         }
 
-        Console.WriteLine("\n[밖안 32비트 짝 타법 (일직선·각도 모름 연타): 손마다 약지+중지 → 검지+엄지]");
+        Console.WriteLine("\n[밖안 32비트 짝 타법 (일직선·각도 모름 연타): 손마다 소지+약지 → 중지+검지 (손가락 8개, 3.0.15)]");
         {
             var o = new FingerOptions { Style = RollStyle.OutIn, Trills = false, FourKeyBpm = 800 };
             foreach (double bpm in new[] { 150.0, 200.0 })
@@ -615,7 +642,7 @@ static class Test
                 Validate(p, 128, o, "outin32 " + bpm);
                 int start = p.Strikes.FindIndex(s => p.Notes[s.Notes[0]].Beat >= 1 - 1e-9);
                 string m = Motions(p, start, 4);
-                Check(m == "오[BS =] 오[P ,] 왼[1 2] 왼[E Spc]", "밖안 32비트 " + bpm + ": " + m);
+                Check(m == "오[\\ BS] 오[= P] 왼[Tab 1] 왼[2 E]", "밖안 32비트 " + bpm + ": " + m);   // 3.0.15 사용자 "BPM이 일정한 8키질주는 엄지말고 손가락 8개로"
                 Console.WriteLine("  곡 " + bpm + " BPM: " + m + " | " + Motions(p, start + 4, 4));
             }
         }
@@ -1899,6 +1926,80 @@ static class Test
         }
     }
 
+    // 3.0.15: 손날은 둘 다 쓰거나 안 쓴다 (한 손 7키 = 손가락 4 + 엄지 + 손날 둘), 느린 곳 3음 하나를 검+엄지 2키로 치지 않는다
+    static void ThreeZeroFifteenTests()
+    {
+        Console.WriteLine("\n[3.0.15: 손날은 2키, 한 손 7키 = 손가락 4 + 엄지 + 손날 2, 느린 3음 묶음은 한 손 약중검]");
+        Func<Plan, string> hands = pl => string.Join(" ", pl.Strikes.Where(st => st.Notes.Count > 0).OrderBy(st => st.Time).Select(st => (st.Hand == 0 ? "왼" : "오") + "[" + string.Join(" ", st.Notes.Select(i => L.Label[pl.Notes[i].Slot])) + "]"));
+        // 1. 사용자 "한손7키를 치려면 손날 2키에 엄지 1키로 쳐야해 손날은 무조건 2키 손날 1키는 치지못하게"
+        for (int h = 0; h < 2; h++)
+        {
+            var roles = L.HandSet(h, 7).Select(s => L.Roles[s]).OrderBy(r => r).ToArray();
+            Check(roles.SequenceEqual(new[] { Role.Index, Role.Middle, Role.Ring, Role.Pinky, Role.Thumb1, Role.Palm1, Role.Palm2 }), "한 손 7키 = 손가락 4 + 엄지 + 손날 2: " + string.Join(",", roles));
+        }
+        //  큰 7동타가 이어지면 동타마다 한 손 7키 (Phantigma 모양)
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four);
+            var tl = new List<TileData> { Tap(-1) };
+            for (int k = 0; k < 6; k++) for (int q = 0; q < 7; q++) tl.Add(Tap(k * 0.09 + q * 0.002));
+            tl.Add(Tap(2));
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, tl.Count - 1, o, "chord7 " + four);
+            bool ok = true;
+            for (int k = 0; k < 6; k++)
+            {
+                var g = Enumerable.Range(k * 7, 7).Select(i => p.Notes[i]).ToList();
+                int palms = g.Count(n => L.Roles[n.Slot] == Role.Palm1 || L.Roles[n.Slot] == Role.Palm2);
+                ok &= g.Select(n => L.Hand[n.Slot]).Distinct().Count() == 1 && (palms == 0 || palms == 2);
+            }
+            Check(ok, "7동타 한 손, 손날 0개나 2개 " + (four ? "4키기반" : "2키기반") + ": " + hands(p));
+            Console.WriteLine("  7동타 " + (four ? "4키기반" : "2키기반") + ": " + hands(p).Substring(0, Math.Min(120, hands(p).Length)));
+        }
+        // 2. 사용자 "저BPM에서 검지+엄지 2키만으로 3동타 하나를 처리할때가 있어" (ASGORE (zsry Remix) 162초: 20ms 3음이 326ms마다):
+        //    한 손 약 → 중 → 검 (예전 4키기반: 소약중 → 검+엄지+엄지2, 12키)
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four);
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 3; k++) for (int q = 0; q < 3; q++) beats.Add(2 + k * 0.75 + q / 24.0);
+            beats.Add(8);
+            var p = Planner.Build(AtBeats(122.5, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "slow3 " + four);
+            bool ok = true;
+            for (int k = 0; k < 3; k++)
+            {
+                var g = Enumerable.Range(1 + 3 * k, 3).Select(i => p.Notes[i]).ToList();
+                ok &= g.Select(n => L.Hand[n.Slot]).Distinct().Count() == 1 && g.All(n => L.Roles[n.Slot] <= Role.Ring);
+            }
+            Check(ok, "느린 3음 묶음은 한 손 손가락 " + (four ? "4키기반" : "2키기반") + ": " + hands(p) + " " + p.Notes[1].Label);
+            Console.WriteLine("  느린 3음 묶음 " + (four ? "4키기반" : "2키기반") + ": " + hands(p));
+        }
+        // 3. 사용자 "777 REMIX 4947번째 타일부터 이어지는 6키질주구간을 4키기반인데 한손으로 처리": 3음 묶음이 92ms마다 이어지면 묶음마다 손 번갈아
+        {
+            var o = Prod(true);
+            // 486 BPM: 묶음 안 0.25박(30.9ms), 묶음 사이 0.5박(61.7ms), 묶음마다 1박
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++) for (int q = 0; q < 3; q++) beats.Add(2 + k + q * 0.25);
+            beats.Add(10);
+            var p = Planner.Build(AtBeats(486, beats), 1.0, false, L, o);
+            Validate(p, beats.Count, o, "group3chain");
+            bool alt = true;
+            for (int k = 1; k < 8; k++) alt &= L.Hand[p.Notes[1 + 3 * k].Slot] != L.Hand[p.Notes[1 + 3 * (k - 1)].Slot];
+            Check(alt, "3음 묶음 줄은 묶음마다 손 번갈아: " + hands(p));
+            Console.WriteLine("  3음 묶음 줄 (777 4951): " + hands(p).Substring(0, Math.Min(110, hands(p).Length)));
+        }
+        // 4. 사용자 "16키폭타로도 처리를 못하는 맵이면 더많은 키가 필요하다고 뜨고 맵이 안돌아가게 해줘": 손 속도 초과·한 동작 안 재입력이 있으면 NeedsMoreKeys
+        {
+            var o = new FingerOptions();
+            var p = Planner.Build(Stream(20000, 400), 1.0, false, L, o);
+            Check(p.NeedsMoreKeys && p.BeyondFirst >= 0, "20000 BPM 연타는 16키로 못 침: " + p.BeyondTotal);
+            var q = Planner.Build(Stream(600, 60), 1.0, false, L, o);
+            Check(!q.NeedsMoreKeys, "600 BPM 연타는 16키로 침: " + q.BeyondTotal);
+            Console.WriteLine("  16키 넘음: 20000 BPM " + p.BeyondTotal + "곳 (손 속도 초과 " + p.BeyondCap + ", 한 동작 안 재입력 " + p.BeyondRound + ") · 600 BPM " + q.BeyondTotal);
+        }
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2047,6 +2148,7 @@ static class Test
         BarrageTests();
         TwoKeyRunTests();
         ThreeZeroFourteenTests();
+        ThreeZeroFifteenTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

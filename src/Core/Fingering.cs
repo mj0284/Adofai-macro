@@ -875,8 +875,7 @@ namespace TabeopMacro.Core
         {
             int n = press.Length;
             var pr = layout.ByPriority[h];
-            var keys = new List<int>();
-            for (int q = 0; q < n && q < pr.Count; q++) keys.Add(pr[q]);
+            List<int> keys = layout.HandSet(h, n);   // 7음 덩어리 = 손가락 4 + 엄지 + 손날 둘 (3.0.15)
             Comparison<int> bySweep = (x, y) => Array.IndexOf(Sweep8, layout.Roles[x]).CompareTo(Array.IndexOf(Sweep8, layout.Roles[y]));
             for (int iter = 0; iter < 4; iter++)
             {
@@ -930,7 +929,7 @@ namespace TabeopMacro.Core
                 int maxLen = 0;
                 foreach (int[] c in ch) maxLen = Math.Max(maxLen, c[1] - c[0] + 1);
                 double rec = 0;
-                for (int q = 0; q < Math.Min(maxLen, layout.ByPriority[0].Count); q++) rec = Math.Max(rec, 0.5 * o.RecoveryOf(layout.Roles[layout.ByPriority[0][q]]));
+                foreach (int s in layout.HandSet(0, maxLen)) rec = Math.Max(rec, 0.5 * o.RecoveryOf(layout.Roles[s]));
                 bool ok = true;
                 for (int c = 2; c < ch.Count && ok; c++)
                 {
@@ -1100,6 +1099,15 @@ namespace TabeopMacro.Core
             int level = period >= o.RecoveryOf(Role.Middle) * (size == 4 ? TrillFourMargin : 1.0) ? 0
                 : 2 * period >= recF * o.RecoveryOf(size == 3 ? Role.Ring : Role.Pinky) ? 1 : 2;
             if (level > 0 && TwoKeyLevel0(o, size, period, g, 1.0)) level = 0;
+            // 한 묶음짜리 트릴(앞뒤로 한 손가락 회복 넘게 빔)은 같은 키를 그 뒤까지 다시 안 쓰니 12·16키로 늘리지 않는다 — 한 손 약중검 / 소약중검
+            //  (3.0.15, 사용자 "저BPM에서 검지+엄지 2키만으로 3동타 하나를 처리할때가 있어": ASGORE (zsry Remix) 162초 20ms 3음이 326ms마다
+            //  소약중 → 검+엄지+엄지2로 쳐졌다)
+            if (level == 2 && b - a + 1 <= size)
+            {
+                double before = a > 0 ? units[a].Time - UnitEnd(notes, units[a - 1]) : double.PositiveInfinity;
+                double after = b + 1 < units.Count ? units[b + 1].Time - UnitEnd(notes, units[b]) : double.PositiveInfinity;
+                if (before >= o.FingerSec - 1e-9 && after >= o.FingerSec - 1e-9) level = 1;
+            }
             // 묶음마다 손을 바꾸면 한 손의 롤 끝에서 다음 롤 머리까지 (size+1)음. 손속이 못 따라가면 트릴로 치지 않는다
             if (level > 0 && (size + 1) * g < o.HandSec - 1e-9) return null;
             // 한 묶음에 다 들어가는 짧은 트릴은 박 칸으로 나누지 않고 첫 음부터 한 손 쓸기 (3.0.5, 지퍼 GEARS OF FATE 87초 32분 4음 = 왼 소약중검)
@@ -1137,6 +1145,10 @@ namespace TabeopMacro.Core
                 {
                     int h0 = layout.Hand[k0[p0]];
                     bool busy = t0 - handAt[h0] < o.HandSecOf(h0) - 1e-9, otherFree = t0 - handAt[1 - h0] >= o.HandSecOf(1 - h0) - 1e-9;
+                    // 한 묶음짜리 트릴(쓸기 한 번)이 이어지면 손가락이 다 쉰 손으로 (3.0.15, 사용자 "777 REMIX 4947번째 타일부터 이어지는 6키질주구간을
+                    //  4키기반인데 한손으로 처리": 3음 묶음마다 박 칸 손(0.83박 = 오른손)이라 오른손이 92ms마다 약중검을 되풀이했다 → 오 약중검 → 왼 약중검)
+                    if (!busy && tr.Level > 0 && tr.B - tr.A + 1 <= size && t0 - handAt[h0] < o.FingerSecOf(h0) - 1e-9
+                        && t0 - handAt[1 - h0] >= o.FingerSecOf(1 - h0) - 1e-9) busy = true;
                     if (busy && otherFree && layout.Inner[1 - h0].Count > 0)
                     {
                         // 16키(4음)는 한 손이 두 묶음을 이어 쓸어서(오·오·왼·왼) 두 묶음을 밀어야 손이 바뀐다
@@ -2358,9 +2370,7 @@ namespace TabeopMacro.Core
 
         internal static List<int> OneHand(Layout l, int h, int m, RollStyle style)
         {
-            var r = new List<int>();
-            List<int> pool = l.ByPriority[h];
-            for (int i = 0; i < Math.Min(m, pool.Count); i++) r.Add(pool[i]);
+            List<int> r = l.HandSet(h, m);   // 7키 = 손가락 4 + 엄지 + 손날 둘 (3.0.15)
             bool inOut = InOut(h, style);
             // 누르는 순서: 롤 방식. 엄지는 검지 바로 바깥에서 검지와 짝을 이룬다 (Rolling Practice: 엄지를 살짝 먼저)
             r.Sort((a, b) =>
