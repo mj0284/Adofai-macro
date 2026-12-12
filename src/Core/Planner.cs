@@ -14,6 +14,7 @@ namespace TabeopMacro.Core
             Fingering.Assign(plan.Notes, layout, o, plan);   // 타법 규칙으로 손·키 제안
             Patterns.Plan(plan.Notes, layout, o, plan);      // 24·32·48·64비트 짝 타법 (사용자 규칙)
             Fingering.ChordAfterSweep(plan.Notes, layout, o, plan); // 한 손이 쓸고 난 바로 뒤 동타는 반대 손 (사용자 규칙 3.0.14)
+            MarkTwoKeyTremble(plan, o);
             Strikes.Schedule(plan.Notes, layout, o, plan);   // 손속 제한 + 동시입력 묶기
             Strikes.AssignKeys(plan.Notes, layout, o, plan); // 묶음마다 실제 키
             FixLoneThumbs(plan, layout, o);                  // 엄지·손날은 손가락 없이 혼자 쓰지 않는다 (사용자 규칙 3.0)
@@ -90,9 +91,34 @@ namespace TabeopMacro.Core
             if (plan.ThumbReorders > 0) parts.Add("엄지를 검지 뒤로 " + plan.ThumbReorders + (plan.ThumbOrderLeft > 0 ? " (못 바꿈 " + plan.ThumbOrderLeft + ")" : ""));
             if (plan.ChordMoves > 0) parts.Add("쓸기 뒤 동타 반대 손 " + plan.ChordMoves + "음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
+            if (plan.Trembles + plan.TrembleTwoKey > 0) parts.Add("떨기 " + (plan.Trembles + plan.TrembleTwoKey) + (plan.TrembleTwoKey > 0 ? " (2키 교대 " + plan.TrembleTwoKey + ")" : ""));
             if (plan.CapBroken > 0) parts.Add("손 속도 초과 " + plan.CapBroken);
             if (plan.Repairs > 0) parts.Add("키 부족 " + plan.Repairs);
             plan.Summary = string.Join(" · ", parts.ToArray());
+        }
+
+        // 떨기 (3.0.16): 2키 구간(2키 교대·2키 동타)에서 반대 손 앞 음과의 간격이 기본 손속(1200)보다 빠르고 떨기(1300) 안이면 "떨기"로 적는다.
+        //  2키기반 설정은 1300까지 2키로 친다 (사용자 "1300까진 떨기로 넘기는걸로 하자")
+        static void MarkTwoKeyTremble(Plan plan, FingerOptions o)
+        {
+            if (!(o.TrembleBpm > 0)) return;
+            double fast = Math.Max(o.HandSecOf(0), o.HandSecOf(1)), limit = 60.0 / o.TrembleBpm;
+            List<Note> ns = plan.Notes;
+            for (int i = 1; i < ns.Count; i++)
+            {
+                Note n = ns[i];
+                if (n.Tier > 2 || n.Hand < 0 || n.IsHold) continue;
+                int p = i - 1;
+                while (p >= 0 && n.Time - ns[p].Time < 1e-6) p--;   // 같은 순간(동타)의 앞 음은 건너뛴다
+                while (p > 0 && ns[p].Chord >= 0 && ns[p - 1].Chord == ns[p].Chord) p--;   // 앞이 동타면 그 첫 음부터 (한 동작)
+                if (p < 0 || ns[p].Hand < 0 || ns[p].Hand == n.Hand || ns[p].Tier > 2) continue;
+                double g = n.Time - ns[p].Time;
+                if (g < fast - 1e-9 && g >= limit - 1e-6)
+                {
+                    if (n.Label != null && n.Label.IndexOf("떨기") < 0) n.Label += " · 떨기";
+                    plan.TrembleTwoKey++;
+                }
+            }
         }
 
         sealed class Use

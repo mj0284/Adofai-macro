@@ -32,6 +32,9 @@ namespace TabeopMacro
         public const float HandBpm = 1200f;      // 양손 최대 손속 (사용자 규칙 3.0)
         public const float FingerRatio = 2.43f;  // 한 손가락 최소 간격 = 손 간격(60000/손속 ms) × 이 배수 (손속에 비례)
         public const float TwoKeyLimitBpm = 1200f, FourKeyFromBpm = 800f;
+        // 떨기 (3.0.16, 사용자 "떨기는 1210부터 1300까지 기본 최대 손속은 1200", "1300까진 떨기로 넘기는걸로 하자"):
+        //  손속 1200으로 못 지키는 타격은 1300까지 떨어서, 2키기반 설정은 1300까지 2키 (1210~1300은 떨기)
+        public const float TrembleBpm = 1300f;
         public const float FourKeyFillFromBpm = 450f;  // 4키기반 설정: 4키 구간 사이에 낀 구간은 이 BPM까지 4키 (3.0.4)
 
         public Settings() { Preset16(); }
@@ -163,7 +166,7 @@ namespace TabeopMacro
             {
                 Style = RollStyle.OutIn,
                 MainHand = 1,
-                FourKeyBpm = Base == 1 ? FourKeyFromBpm : TwoKeyLimitBpm,
+                FourKeyBpm = Base == 1 ? FourKeyFromBpm : TrembleBpm,   // 2키기반: 1200을 넘어도 1300까지는 떨기로 2키 (3.0.16)
                 FourKeyKeepBpm = Base == 1 ? FourKeyFromBpm * 0.75f : 0,   // 4키기반은 질주가 이어지면 600까지 4키 유지 (3.0.2)
                 FourKeyFillBpm = Base == 1 ? FourKeyFillFromBpm : 0,       // 4키기반은 4키 사이에 낀 구간을 450까지 4키로 (3.0.4)
                 FourKeyBase = false,
@@ -175,6 +178,7 @@ namespace TabeopMacro
                 OffsetSec = 0,
                 LeftBpm = HandBpm,
                 RightBpm = HandBpm,
+                TrembleBpm = TrembleBpm,
                 HumanFingers = true,
                 BeatPatterns = true,
                 PairExact = false,

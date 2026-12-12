@@ -129,6 +129,31 @@ namespace TabeopMacro.Core
                     Join(cur, i, tj, notes, lastT);
                     continue;
                 }
+                // 두 손으로 나눈 큰 동타에서 이 손 몫 음이 반대 손 음들 뒤에 오면 같은 동타의 이 손 타격에 붙인다
+                // (3.0.16: CROWN 70.4초 16동타의 오른손 손날 두 음이 왼손 타격에 붙어 왼 10음 ×2회가 되던 것)
+                //  지금 타격 손에 계획된 이 동타 음만으로 그 손 키가 다 찰 때만 (작은 동타까지 옮기면 두 손이 다 늦게 끝나 다음 음이 손속을 넘는다, Laur 94.7초)
+                int curPlanned = 0;
+                if (n.Chord >= 0 && cur != null && cur.Hand != want)
+                {
+                    int c0 = i, c1 = i;
+                    while (c0 > 0 && notes[c0 - 1].Chord == n.Chord) c0--;
+                    while (c1 + 1 < notes.Count && notes[c1 + 1].Chord == n.Chord) c1++;
+                    for (int q = c0; q <= c1; q++) if (notes[q].Hand == cur.Hand) curPlanned++;
+                }
+                if (n.Chord >= 0 && cur != null && cur.Hand != want && has[want] && curPlanned >= layout.ByPriority[cur.Hand].Count)
+                {
+                    bool joined = false;
+                    for (int si = strikes.Count - 2; si >= 0 && si >= strikes.Count - 3 && !joined; si--)
+                    {
+                        Strike s2 = strikes[si];
+                        if (s2.Hand != want || s2.Group >= 0 || s2.RollTail) continue;
+                        if (notes[s2.Notes[s2.Notes.Count - 1]].Chord != n.Chord) break;
+                        double tt;
+                        if (JoinError(s2, t, E, false, out tt) <= E + Eps) { Join(s2, i, tt, notes, lastT); joined = true; }
+                        break;
+                    }
+                    if (joined) continue;
+                }
 
                 // 동타 시작: 그 손이 오차 안에서 동타 전체를 칠 수 있으면 반대 손이 비어 있어도 그 손에 담는다.
                 // 반대 손으로 첫 음만 가져가면 동타가 양손으로 갈라지고 다음 음을 칠 손이 없어진다.
@@ -165,6 +190,21 @@ namespace TabeopMacro.Core
                 else if (tw - t <= to - t + Eps) { choice = 0; best = tw - t; }
                 else { choice = 1; best = to - t; }
 
+                if (best > E + Eps && o.TrembleBpm > 0)
+                {
+                    // 떨기 (3.0.16): 기본 손속(1200)으로는 판정 밖이면 손을 떨어 1300까지 끌어올린다
+                    double tw2 = has[want] ? Math.Max(t, lastT[want] + o.TrembleSecOf(want)) : double.PositiveInfinity;
+                    double to2 = has[other] ? Math.Max(t, lastT[other] + o.TrembleSecOf(other)) : double.PositiveInfinity;
+                    int h2 = tw2 - t <= to2 - t + Eps ? want : other;
+                    double T2 = Math.Min(tw2, to2);
+                    if (T2 - t <= E + Eps)
+                    {
+                        cur = Open(h2, t, T2, lastT[h2] + o.TrembleSecOf(h2), i, notes, strikes, lastT);
+                        cur.Tremble = true;
+                        plan.Trembles++;
+                        continue;
+                    }
+                }
                 if (best > E + Eps)
                 {
                     // 제한을 지키면 판정 밖으로 나간다(한 손만 있는 배치 등). 정확한 시각에 덜 바쁜 손으로 친다.
@@ -463,6 +503,7 @@ namespace TabeopMacro.Core
             {
                 Note only = notes[s.Notes[0]];
                 if (s.CapBroken) only.Label += " (손 속도 초과)";
+                else if (s.Tremble) only.Label += " · 떨기";
                 return;
             }
             // 동타가 아닌데 한 손 동작으로 묶인 음: 누르는 시각은 각자 그대로 (초고속 동타만 한 순간에 같이)

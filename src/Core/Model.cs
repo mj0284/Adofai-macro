@@ -54,6 +54,7 @@ namespace TabeopMacro.Core
         public readonly List<int> Notes = new List<int>();
         public bool Chord;        // 동타로만 이루어짐
         public bool CapBroken;    // 손 속도 제한을 지킬 수 없어 정확한 시각을 택함
+        public bool Tremble;      // 기본 손속(1200)으로는 못 지켜 떨기(1300까지)로 친 타격 (3.0.16)
         public bool RollTail;     // 동타+1키 롤의 1키: 앞 동타와 한 동작이라 손속 제한을 받지 않는다
         public int Group = -1;    // 비트 패턴 짝이면 그 번호
         public bool Exact;        // 짝을 각 타일 시각 그대로 누름 (키 모양만 동타)
@@ -78,6 +79,7 @@ namespace TabeopMacro.Core
         public double[] TileTimes = new double[0];   // 타일마다 실제 시각(초) = EntryTime / pitch. 재생 시작 타일 확인용
         public int Holds, Chords, MaxTier, Repairs;
         public int Simul, MaxStrike, MaxRounds, CapBroken, ThumbStrikes, PalmStrikes;
+        public int Trembles, TrembleTwoKey;   // 떨기 (3.0.16): 손 속도를 1300까지 끌어올린 타격 · 2키 교대가 1200을 넘은 음
         public double MaxErrorMs;
         public int PatternPairs, Escalated, SyncedGroups, Rolls, Bursts, Trills, Barrages;
         public readonly Dictionary<string, int> PatternUse = new Dictionary<string, int>();
@@ -151,6 +153,10 @@ namespace TabeopMacro.Core
         public double TapSec = 0.060;     // 키를 누르고 있는 시간
         public double OffsetSec = 0;      // + 면 늦게
         public double LeftBpm = 1120;     // 왼손 손속: 한 손이 누를 수 있는 최대 빠르기 (동작/분)
+        // 떨기 (3.0.16, 사용자 "떨기는 1210부터 1300까지, 기본 최대 손속은 1200" 2026-11-26 · "1300까진 떨기로 넘기는걸로 하자" 2026-12-12):
+        //  기본 손속으로 못 지키는 타격은 이 BPM까지 손을 떨어서 친다. 0이면 떨기 없음
+        public double TrembleBpm = 0;
+        public double TrembleSecOf(int h) { return TrembleBpm > 0 ? Math.Min(HandSecOf(h), 60.0 / TrembleBpm) : HandSecOf(h); }
         public double RightBpm = 1120;    // 오른손 손속
         public double SimulErrorSec = 0.015; // 동시입력으로 묶을 때 허용하는 판정 오차
         public bool HumanFingers = true;  // 사람 손가락 모델 (손가락마다 회복·누름 시간이 다름)

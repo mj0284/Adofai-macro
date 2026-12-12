@@ -2000,6 +2000,72 @@ static class Test
         }
     }
 
+    static void ThreeZeroSixteenTests()
+    {
+        Console.WriteLine("\n[3.0.16: 떨기 1300, 박 계산(정수배 타일 BPM), 촘촘한 15음 = 8 + 7, 94ms마다 16동타 = 8 + 8]");
+        Func<Plan, string> hands = pl => string.Join(" ", pl.Strikes.Where(st => st.Notes.Count > 0).OrderBy(st => st.Time).Select(st => (st.Hand == 0 ? "왼" : "오") + "[" + string.Join(" ", st.Notes.Select(i => L.Label[pl.Notes[i].Slot])) + "]"));
+        // 1. 박 계산: 기본 BPM의 정수배·작은 분수배(2배 넘게)는 곡 빠르기 그대로 (QuomodocunquizE ×30 폭타 타일 9600, ×15/4 = 1200)
+        Check(PressBuilder.Musical(9600, 320) == 320 && PressBuilder.Musical(960, 320) == 320 && PressBuilder.Musical(1200, 320) == 320
+            && PressBuilder.Musical(1706.666496, 320) == 320 && PressBuilder.Musical(160, 320) == 320, "정수배·분수배 타일 BPM은 기본 BPM");
+        Check(Math.Abs(PressBuilder.Musical(400, 320) - 400) < 1e-9 && Math.Abs(PressBuilder.Musical(480, 320) - 240) < 1e-9, "1.25배·1.5배는 예전처럼 (진짜 빠르기 변화일 수 있음)");
+        {
+            const double song = 320;
+            var tl = new List<TileData> { new TileData { EntryTime = -1, HoldLength = -1, TapsNeeded = 1, Bpm = song, SongBpm = song } };
+            var beats = new List<double>();
+            for (int k = 0; k < 40; k++) beats.Add(k * 0.25);
+            for (int k = 0; k < beats.Count; k++)
+                tl.Add(new TileData { EntryTime = beats[k] * 60 / song, HoldLength = -1, TapsNeeded = 1, Bpm = k % 5 == 2 ? song * 30 : k % 7 == 3 ? song * 3 : song, SongBpm = song });
+            var notes = PressBuilder.Build(tl.ToArray(), 1.0, false);
+            double worst = 0;
+            for (int k = 0; k < notes.Count; k++) worst = Math.Max(worst, Math.Abs(notes[k].Beat - beats[k]));
+            Check(worst < 1e-6, "×30·×3 타일이 섞여도 박이 밀리지 않음: " + worst.ToString("F4"));
+        }
+        // 2. 떨기: 2키기반 설정은 1300까지 2키 (1210~1300은 떨기), 그보다 빠르면 4키 (사용자 "1300까진 떨기로 넘기는걸로 하자")
+        {
+            var o = Prod(false); o.FourKeyBpm = 1300; o.TrembleBpm = 1300;
+            var p = Planner.Build(Stream(1280, 60), 1.0, false, L, o);
+            Validate(p, 59, o, "tremble1280");
+            bool two = p.Notes.Skip(5).Take(40).All(n => n.Tier <= 2);
+            Check(two && p.TrembleTwoKey > 20, "1280 BPM은 2키 떨기: 떨기 " + p.TrembleTwoKey + " " + p.Notes[20].Label);
+            var q = Planner.Build(Stream(1400, 60), 1.0, false, L, o);
+            Check(q.Notes.Skip(5).Take(40).All(n => n.Tier >= 4), "1400 BPM은 4키기반: " + q.Notes[20].Label);
+            var r = Planner.Build(Stream(1150, 60), 1.0, false, L, o);
+            Check(r.TrembleTwoKey == 0, "1150 BPM은 떨기 아님: " + r.TrembleTwoKey);
+            Console.WriteLine("  2키기반 1280 BPM: " + p.Notes[20].Label + " (떨기 " + p.TrembleTwoKey + ") · 1400 BPM: " + q.Notes[20].Label);
+        }
+        // 3. CROWN 29.9초: 3.1ms 간격 15음 → 한 손 8 + 반대 손 7 (지퍼), 같은 키 두 번 없음
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four); o.TrembleBpm = 1300;
+            var tl = new List<TileData> { Tap(-1), Tap(0), Tap(0.3) };
+            for (int q = 0; q < 15; q++) tl.Add(Tap(0.6 + q * 0.003125));
+            tl.Add(Tap(1.2)); tl.Add(Tap(1.5));
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, tl.Count - 1, o, "run15 " + four);
+            var g = p.Notes.Where(n => n.Time >= 0.59 && n.Time < 0.7).ToList();
+            int right = g.Count(n => L.Hand[n.Slot] == 1), left = g.Count(n => L.Hand[n.Slot] == 0);
+            Check(g.Select(n => n.Slot).Distinct().Count() == 15 && Math.Max(right, left) == 8 && !p.NeedsMoreKeys,
+                "촘촘한 15음 = 8 + 7, 같은 키 없음 " + (four ? "4키기반" : "2키기반") + ": 오 " + right + " 왼 " + left + " " + hands(p));
+        }
+        // 4. CROWN 70.4초: 16동타가 94ms마다 → 손마다 8키 (덜 쉰 손날을 반대 손으로 옮겨 같은 키를 두 번 누르지 않게)
+        foreach (bool four in new[] { false, true })
+        {
+            var o = Prod(four); o.TrembleBpm = 1300;
+            var tl = new List<TileData> { Tap(-1) };
+            for (int k = 0; k < 6; k++) for (int q = 0; q < 16; q++) tl.Add(Tap(k * 0.09375 + q * 0.0001));
+            tl.Add(Tap(1.5));
+            var p = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p, tl.Count - 1, o, "chord16 " + four);
+            bool ok = !p.NeedsMoreKeys;
+            for (int k = 0; k < 6; k++)
+            {
+                var g = Enumerable.Range(k * 16, 16).Select(i => p.Notes[i]).ToList();
+                ok &= g.Select(n => n.Slot).Distinct().Count() == 16;
+            }
+            Check(ok, "94ms마다 16동타 = 16키 한 번씩 " + (four ? "4키기반" : "2키기반") + ": " + hands(p).Substring(0, Math.Min(160, hands(p).Length)));
+        }
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2149,6 +2215,7 @@ static class Test
         TwoKeyRunTests();
         ThreeZeroFourteenTests();
         ThreeZeroFifteenTests();
+        ThreeZeroSixteenTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

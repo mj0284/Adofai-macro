@@ -9,8 +9,11 @@
 |---|---|---|---|
 | `h2024_presses.txt` | [Hello (BPM) 2024 World First Clear](https://www.youtube.com/watch?v=H7SHcejTyYY) 1080p60 | HELLO_BPM_2024 `2024.adofai` | 맵 시각 + 48.302초 |
 | `gears_presses.txt` | [GEARS OF FATE](https://www.youtube.com/watch?v=ZNKp4Ivqch4) | AWC2025 GEARS OF FATE | 맵 시각 + 1.468초 |
+| `crown_presses.txt` | [QuomodocunquizE CROWN CHALLENGE World First Clear](https://www.youtube.com/watch?v=vq6QxGGrzKU) 720p60 | QuomodocunquizE `scam (16K LIMIT).adofai` | 맵 시각 + 2.278초 (맵 24초 전은 영상 앞부분이라 없음) |
 
 한 줄 = `시작 프레임(60fps) 키 길이(프레임)`. 키 번호 0~15 = 윗줄 `Tab 1 2 E | P = BS \`, 아랫줄 `Caps LShift C Space | RAlt . (손날1) RCtrl`.
+CROWN 영상은 키 글자가 달라도(윗줄 `Tab 1 2 E | Pg↓ 4 / 9`, 아랫줄 `⇧ H C ␣ | ↓ ↑ . 6`) 자리 = 역할은 같다. 키뷰어 칸은 x 1+53i, 윗줄 y 735~780, 아랫줄 787~833 (1080p 기준),
+눌림 = 순백 픽셀(최솟값 > 200, 채도 < 20) 35% 이상이고 칸 채도 < 20. 백그라운드 탭에서는 seek가 느려 720p로 40초씩 나눠 읽었다.
 
 ## 읽는 법 (2024 영상)
 

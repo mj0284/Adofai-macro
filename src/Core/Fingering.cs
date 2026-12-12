@@ -309,10 +309,25 @@ namespace TabeopMacro.Core
         {
             int n = notes.Count;
             var units = new List<Unit>();
+            // 3.0.16: 동시입력 간격(5ms) 안으로 쉬지 않고 이어지는 촘촘한 줄이 동타 폭(35ms)을 넘으면(16음 · 70ms 안), 그 줄만 한 덩어리
+            //  (CROWN 29.9초: 3.1ms 간격 15음이 12 + 3으로, 32.5초 2.9ms 13음이 앞 5.9ms 음들과 섞여 잘려 한 손이 9음 ×2회.
+            //   지퍼는 오른손 8 + 왼손 7로 손마다 쓸기)
+            var tightEnd = new int[n];
+            for (int s = 0; s < n; s++)
+            {
+                tightEnd[s] = -1;
+                if (s > 0 && notes[s].Time - notes[s - 1].Time <= o.SimulGapSec + 1e-9) continue;
+                int e = s;
+                while (e + 1 < n && notes[e + 1].Time - notes[e].Time <= o.SimulGapSec + 1e-9) e++;
+                double w = notes[e].Time - notes[s].Time;
+                if (e - s + 1 >= 3 && e - s + 1 <= 16 && w > o.ChordSpanSec + 1e-9 && w <= 2 * o.ChordSpanSec + 1e-9) tightEnd[s] = e;
+            }
             for (int i = 0; i < n;)
             {
                 int j = i + 1;
-                while (j < n && notes[j].Time - notes[j - 1].Time <= o.ChordGapSec && notes[j].Time - notes[i].Time <= o.ChordSpanSec) j++;
+                if (tightEnd[i] >= 0) j = tightEnd[i] + 1;
+                else
+                    while (j < n && tightEnd[j] < 0 && notes[j].Time - notes[j - 1].Time <= o.ChordGapSec && notes[j].Time - notes[i].Time <= o.ChordSpanSec) j++;
                 units.Add(new Unit { Start = i, Count = j - i, Time = notes[i].Time });
                 i = j;
             }
@@ -777,8 +792,9 @@ namespace TabeopMacro.Core
         // 음 i가 든 칸 번호 (칸 크기 = D × scale; 박을 알면 박 단위, 모르면 초 단위)
         static long BlockOf(Note n, Barrage br, double scale)
         {
-            double x = br.ByBeat ? n.Beat / (br.D * scale) : (n.Time - br.T0) / (br.D * scale);
-            return (long)Math.Floor(x + 1e-4);
+            // 박 단위면 0.01박 앞까지는 다음 칸 (3.0.16: 박 계산이 조금 밀려 정박 음이 앞 칸에 들던 것, CROWN 36.19초)
+            double x = br.ByBeat ? (n.Beat + 0.01) / (br.D * scale) : (n.Time - br.T0) / (br.D * scale) + 1e-4;
+            return (long)Math.Floor(x);
         }
 
         static List<Barrage> FindBarrages(List<Unit> units, List<Note> notes, FingerOptions o, bool[] four, bool[] skip)
@@ -790,7 +806,9 @@ namespace TabeopMacro.Core
             var can = new bool[c];
             for (int k = 0; k < c; k++)
             {
-                can[k] = !skip[k] && four[k] && units[k].Count <= 8;
+                // 3.0.16: 동타 폭보다 넓게 퍼진 촘촘한 줄(Units의 5ms 줄 덩어리)은 동타가 아니라 폭타 음 (8음이 넘어도)
+                bool spread = units[k].Count > 8 && notes[units[k].Start + units[k].Count - 1].Time - units[k].Time > o.ChordSpanSec + 1e-9;
+                can[k] = !skip[k] && four[k] && (units[k].Count <= 8 || spread);
                 for (int q = 0; q < units[k].Count && can[k]; q++) if (notes[units[k].Start + q].IsHold) can[k] = false;
             }
             for (int a = 0; a < c;)
@@ -2027,13 +2045,26 @@ namespace TabeopMacro.Core
                 Unit unit = units[k];
                 int hand = lastHand >= 0 && layout.Inner[1 - lastHand].Count > 0 ? 1 - lastHand : main;
                 List<int> slots = unit.Count == 1 ? Rotate(cyc, p++) : ChordSlots(layout, hand, unit.Count, o.Style);
+                var usedHere = new List<int>();
                 for (int q = 0; q < unit.Count; q++)
                 {
                     Note note = notes[unit.Start + q];
                     var pref = new List<int>();
                     for (int r = 0; r < slots.Count; r++) pref.Add(slots[(q + r) % slots.Count]);
-                    // 홑음은 돌림 순서 그대로 (한 손이 밖→안으로 쓸고 반대 손): 회복을 기다리느라 순서를 바꾸지 않는다
-                    int slot = st.Pick(pref, note, plan, unit.Count > 1, unit.Count == 1);
+                    // 한 동타 안에서 이미 쓴 키는 뒤로 (3.0.16: 덜 쉰 손날을 반대 손 키로 옮기다 그 손 음이 같은 키를 두 번 누르던 것,
+                    //  CROWN 70.4초 16동타가 94ms마다 → 오 6 · 왼 10 ×2회. 지퍼는 16키를 한꺼번에)
+                    if (unit.Count > 1)
+                    {
+                        var fresh = new List<int>();
+                        foreach (int s in pref) if (!usedHere.Contains(s)) fresh.Add(s);
+                        foreach (int s in pref) if (usedHere.Contains(s)) fresh.Add(s);
+                        pref = fresh;
+                    }
+                    // 홑음은 돌림 순서 그대로 (한 손이 밖→안으로 쓸고 반대 손): 회복을 기다리느라 순서를 바꾸지 않는다.
+                    // 두 손을 다 쓰는 큰 동타(한 손 키보다 많음)는 정한 모양 그대로 (회복 때문에 반대 손으로 옮기면 그 손이 넘친다)
+                    bool bigTwoHands = unit.Count > layout.ByPriority[hand].Count;
+                    int slot = st.Pick(pref, note, plan, unit.Count > 1 && !bigTwoHands, unit.Count == 1);
+                    usedHere.Add(slot);
                     Propose(note, slot, layout);
                     note.Tier = tier;
                     note.Section = sec;

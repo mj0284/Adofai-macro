@@ -71,6 +71,18 @@ namespace TabeopMacro.Core
         public static double Musical(double bpm, double song)
         {
             if (!(bpm > 0) || !(song > 0)) return bpm;
+            // 3.0.16: 기본 BPM의 정수배(×3·×15·×30 …)나 정수분의 1, 2배 넘게 벌어진 작은 분수배(×15/4·×16/3)면 곡 빠르기는 그대로
+            //  (타일 모양 때문에 바꾼 속도. 진짜 곡 빠르기 변화는 대개 2배 안쪽이라 1.25·1.5배 같은 건 예전처럼).
+            //  예전엔 2배·절반으로만 맞춰서 ×3 타일은 240, QuomodocunquizE의 ×30 폭타 타일(9600)은 300으로 세어 박이 점점 밀렸다
+            //  (CROWN 155초에서 정박이 0.156박 뒤로 → 정박 손·폭타 칸·4구간 박 맞추기가 틀림)
+            double k = bpm >= song ? bpm / song : song / bpm;
+            int[] dens = { 1, 2, 3, 4, 6, 8 };
+            foreach (int q in dens)
+            {
+                if (q > 1 && k < 2) break;
+                double kq = k * q, rk = Math.Round(kq);
+                if (rk >= 1 && rk <= 64 * q && Math.Abs(kq - rk) <= 1e-3 * rk) return song;
+            }
             const double r = 1.41421356;
             while (bpm >= song * r) bpm /= 2;
             while (bpm < song / r) bpm *= 2;
