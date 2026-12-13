@@ -29,6 +29,8 @@ $setSrc = Join-Path $root "src\Settings.cs"
 $unityCore = "/r:" + (Join-Path $managed "UnityEngine.CoreModule.dll")
 Run-Csc (@("/target:exe", "/out:$out\Sim.exe", $simSrc, $setSrc, $unityCore) + $core)
 Run-Csc (@("/target:exe", "/out:$out\Parse.exe", (Join-Path $root "tools\Parse.cs")))
+# 바깥 탐침 (3.0.23 진단): 게임보다 먼저 켜 두는 키보드 훅 시간 재기
+Run-Csc (@("/target:exe", "/out:$out\HookProbe.exe", (Join-Path $root "tools\HookProbe.cs")))
 
 # 테스트 (출력 인코딩 때문에 cmd로 파일에 받아서 읽는다)
 cmd /c "`"$out\Test.exe`" > `"$out\test.txt`" 2>&1"
@@ -45,5 +47,6 @@ if ($Install) {
     $dll = Join-Path $root "TabeopMacro.dll"
     if (Test-Path $dll) { Copy-Item $dll "$dll.bak" -Force }
     Copy-Item "$out\TabeopMacro.dll" $dll -Force
+    Copy-Item "$out\HookProbe.exe" (Join-Path $root "HookProbe.exe") -Force
     "설치함: $dll"
 }

@@ -19,6 +19,8 @@ namespace TabeopMacro.Game
     //    그 전에 단 훅(게임 비동기 입력·게임보다 먼저 켠 프로그램)은 탐침 뒤. 이 모드 훅은 판마다 다시 달아 맨 앞.
     //  - 프레임마다: 프레임 길이, 곡 위치, GC 횟수.
     //  - 판이 끝날 때 요약 한 줄 (Player.log와 diag/판요약.txt), 죽으면 죽기 전 3초를 diag/ 파일로 (키·긴 프레임·모드 목록·하모니 패치가 겹치는 게임 함수).
+    //  - 바깥 탐침 (3.0.23, tools/HookProbe.exe를 게임보다 먼저 켜 둠)이 있으면 그 파일(diag/바깥탐침.log)을 읽어 "탐침 뒤"를 다시 나눈다:
+    //    게임 입력 몫(게임 비동기 입력 훅 · 바깥 탐침 뒤에 켠 프로그램) / 먼저 켠 프로그램 몫(바깥 탐침보다 먼저 켠 프로그램). 같은 QPC 시계라 키마다 맞춘다.
     //  훅 안에서는 미리 잡아 둔 배열에 숫자만 쓴다 (할당 없음).
     internal static class Diag
     {
@@ -30,6 +32,7 @@ namespace TabeopMacro.Game
             public int Vk;
             public bool Down, Injected, Blocked;
             public uint EvTick, InTick;              // 윈도우 이벤트 시각 · 이 모드 훅이 받은 시각 (GetTickCount ms)
+            public float Game, Outer;                // 바깥 탐침과 맞춘 몫 (ms, -1 = 못 맞춤): 탐침 ~ 바깥 탐침 / 바깥 탐침 뒤
         }
         struct FrameRec { public long Qpc; public double Real, Pitch; public float Dt; public int Gc; public bool Playing; }
         static readonly KeyRec[] keys = new KeyRec[KeyCap];
@@ -44,7 +47,7 @@ namespace TabeopMacro.Game
         {
             if (!On) return -1;
             int i = keyN % KeyCap;
-            keys[i] = new KeyRec { In = Stopwatch.GetTimestamp(), Vk = vk, Down = down, Injected = injected, EvTick = evTick, InTick = GetTickCount() };
+            keys[i] = new KeyRec { In = Stopwatch.GetTimestamp(), Vk = vk, Down = down, Injected = injected, EvTick = evTick, InTick = GetTickCount(), Game = -1, Outer = -1 };
             keyN++;
             return i;
         }
@@ -124,6 +127,8 @@ namespace TabeopMacro.Game
         static double playStartReal, lastReal;
         static int playGc0;
         static string levelName = "";
+        sealed class Pending { public string Why, Level; public long Now, Start; public double StartReal, LastReal; public bool Macro; }
+        static Pending pending;
 
         public static void Frame(bool inLevel, string state, bool paused, double real, double pitch, bool macro)
         {
@@ -137,10 +142,12 @@ namespace TabeopMacro.Game
             frameN++;
             // 판 시작 · 끝 (되감기 = 재시작도 끝)
             bool rewind = wasPlaying && playing && real < lastReal - 0.05;
+            // 판 끝 요약은 0.3초 뒤에 쓴다 (바깥 탐침이 마지막 키를 파일에 쓸 시간)
+            if (pending != null && (now - pending.Now > 0.3 * Stopwatch.Frequency || (wasPlaying && (!playing || rewind)))) { Pending p = pending; pending = null; End(p); }
             if (wasPlaying && (!playing || rewind))
             {
                 string why = rewind ? "재시작" : state == "Fail" || state == "Fail2" ? "죽음" : state == "Won" ? "클리어" : paused ? "일시정지" : !inLevel ? "레벨 나감" : state;
-                End(why, now, macro);
+                pending = new Pending { Why = why, Now = now, Macro = macro, Start = playStart, StartReal = playStartReal, LastReal = lastReal, Level = levelName };
             }
             if (playing && (!wasPlaying || rewind))
             {
@@ -159,6 +166,7 @@ namespace TabeopMacro.Game
             public int Keys, Hand, Macro, Blocked, SlowChain, SlowBefore;
             public double MaxBefore, MaxChain, MaxPre, MaxPost, MaxFrame; public int LongFrames, Gc;
             public double MaxChainAt = double.NaN, MaxFrameAt = double.NaN;
+            public int Matched, Probed; public double MaxGame, MaxOuter;
         }
 
         static double Ms(long a, long b) { return (b - a) * 1000.0 / Stopwatch.Frequency; }
@@ -196,7 +204,8 @@ namespace TabeopMacro.Game
                     if (ch > 8) s.SlowChain++;
                 }
                 if (r.ProbeIn != 0) s.MaxPre = Math.Max(s.MaxPre, Ms(r.In, r.ProbeIn));
-                if (r.ProbeIn != 0 && r.ProbeOut != 0) s.MaxPost = Math.Max(s.MaxPost, Ms(r.ProbeIn, r.ProbeOut));
+                if (r.ProbeIn != 0 && r.ProbeOut != 0) { s.MaxPost = Math.Max(s.MaxPost, Ms(r.ProbeIn, r.ProbeOut)); s.Probed++; }
+                if (r.Game >= 0) { s.Matched++; s.MaxGame = Math.Max(s.MaxGame, r.Game); s.MaxOuter = Math.Max(s.MaxOuter, r.Outer); }
             }
             int fn = Math.Min(frameN, FrameCap);
             int gcFirst = -1, gcLast = -1;
@@ -221,30 +230,89 @@ namespace TabeopMacro.Game
                 + " = 탐침 앞 훅들(나중에 단 훅: TUFReplay 등) 최대 {9:F1}ms · 탐침 뒤 훅들(게임 입력·먼저 켠 프로그램) 최대 {10:F1}ms · 가장 긴 프레임 {11:F0}ms{12}(20ms 넘음 {13}번) · GC {14}번",
                 s.Keys, s.Hand, s.Macro, s.Blocked > 0 ? " · 막음 " + s.Blocked : "", s.MaxBefore, s.SlowBefore, s.MaxChain,
                 double.IsNaN(s.MaxChainAt) ? "" : " (곡 " + s.MaxChainAt.ToString("F2") + "초)", s.SlowChain, s.MaxPre, s.MaxPost,
-                s.MaxFrame, double.IsNaN(s.MaxFrameAt) ? "" : " (곡 " + s.MaxFrameAt.ToString("F2") + "초)", s.LongFrames, s.Gc);
+                s.MaxFrame, double.IsNaN(s.MaxFrameAt) ? "" : " (곡 " + s.MaxFrameAt.ToString("F2") + "초)", s.LongFrames, s.Gc)
+                + (s.Matched > 0 ? string.Format(" · 바깥 탐침과 맞춘 키 {0}/{1}: 탐침 뒤 = 게임 입력 몫 최대 {2:F1}ms + 먼저 켠 프로그램 몫 최대 {3:F1}ms", s.Matched, s.Probed, s.MaxGame, s.MaxOuter)
+                    : outerState.Length > 0 ? " · " + outerState : "");
         }
 
-        static void End(string why, long now, bool macro)
+        // ---- 바깥 탐침 파일 (diag/바깥탐침.log: In,Out,Vk,Down,Injected — QPC) ----
+        static string outerState = "";
+        static void MatchOuter(long from, long to)
         {
+            outerState = "";
+            string path = Path.Combine(Path.Combine(Main.ModPath, "diag"), "바깥탐침.log");
+            if (!File.Exists(path)) return;
+            if ((DateTime.Now - File.GetLastWriteTime(path)).TotalMinutes > 5) { outerState = "바깥 탐침 파일이 5분 넘게 안 바뀜 (꺼져 있음)"; return; }
+            var ext = new List<long[]>();
             try
             {
-                Sum s = Summarize(playStart, now);
-                string line = "진단: 판 끝 (" + why + ") " + levelName + " 곡 " + playStartReal.ToString("F1") + "~" + lastReal.ToString("F1") + "초 · " + SumLine(s);
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    long len = fs.Length, start = Math.Max(0, len - (4 << 20));
+                    fs.Seek(start, SeekOrigin.Begin);
+                    var rd = new StreamReader(fs, Encoding.UTF8);
+                    if (start > 0) rd.ReadLine();
+                    string line;
+                    long lo = from - Stopwatch.Frequency, hi = to + Stopwatch.Frequency;
+                    while ((line = rd.ReadLine()) != null)
+                    {
+                        if (line.Length == 0 || line[0] == 'f') continue;
+                        string[] q = line.Split(',');
+                        if (q.Length < 5) continue;
+                        long a, b; int vk;
+                        if (!long.TryParse(q[0], out a) || !long.TryParse(q[1], out b) || !int.TryParse(q[2], out vk)) continue;
+                        if (a < lo || a > hi) continue;
+                        ext.Add(new long[] { a, b, vk, q[3] == "1" ? 1 : 0, 0 });
+                    }
+                }
+            }
+            catch (Exception e) { outerState = "바깥 탐침 파일 못 읽음: " + e.Message; return; }
+            if (ext.Count == 0) { outerState = "바깥 탐침에 이 판 키가 없음 (게임보다 먼저 켜야 함)"; return; }
+            long tol = Stopwatch.Frequency / 5000;   // 0.2ms
+            int n = Math.Min(keyN, KeyCap), p0 = 0;
+            var idx = new List<int>();
+            for (int k = n; k >= 1; k--) { int i = (keyN - k) % KeyCap; if (keys[i].In >= from && keys[i].In <= to) idx.Add(i); }
+            foreach (int i in idx)
+            {
+                KeyRec r = keys[i];
+                if (r.ProbeIn == 0 || r.ProbeOut == 0) continue;
+                while (p0 < ext.Count && ext[p0][0] < r.ProbeIn - tol) p0++;
+                for (int e = p0; e < ext.Count && ext[e][0] <= r.ProbeOut + tol; e++)
+                {
+                    long[] x = ext[e];
+                    if (x[4] != 0 || x[2] != r.Vk || (x[3] == 1) != r.Down) continue;
+                    x[4] = 1;
+                    keys[i].Game = (float)(Ms(r.ProbeIn, x[0]) + Ms(x[1], r.ProbeOut));
+                    keys[i].Outer = (float)Ms(x[0], x[1]);
+                    break;
+                }
+            }
+        }
+
+        static void End(Pending p)
+        {
+            string why = p.Why; long now = p.Now; bool macro = p.Macro;
+            try
+            {
+                MatchOuter(p.Start, now);
+                Sum s = Summarize(p.Start, now);
+                string line = "진단: 판 끝 (" + why + ") " + p.Level + " 곡 " + p.StartReal.ToString("F1") + "~" + p.LastReal.ToString("F1") + "초 · " + SumLine(s);
                 Main.Log(line);
                 string dir = Path.Combine(Main.ModPath, "diag");
                 Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, "판요약.txt"), DateTime.Now.ToString("MM-dd HH:mm:ss") + " " + (macro ? "[매크로] " : "[손] ") + line.Substring(4)
                     + " · 모드 " + ModsShort() + Environment.NewLine, Encoding.UTF8);
-                if (why == "죽음") Dump(why, now, s, macro, dir);
+                if (why == "죽음") Dump(p, s, dir);
             }
             catch (Exception e) { Main.Log("진단 로그 쓰기 실패: " + e.Message); }
         }
 
-        static void Dump(string why, long now, Sum s, bool macro, string dir)
+        static void Dump(Pending p, Sum s, string dir)
         {
+            string why = p.Why; long now = p.Now;
             var sb = new StringBuilder();
-            sb.AppendLine("TabeopMacro 진단 로그 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " · " + why + " · " + levelName);
-            sb.AppendLine("곡 " + playStartReal.ToString("F2") + "초에 시작해 " + lastReal.ToString("F2") + "초에 끝 · 매크로 " + (macro ? "켜짐" : "꺼짐") + (ProbeError.Length > 0 ? " · " + ProbeError : ""));
+            sb.AppendLine("TabeopMacro 진단 로그 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " · " + why + " · " + p.Level);
+            sb.AppendLine("곡 " + p.StartReal.ToString("F2") + "초에 시작해 " + p.LastReal.ToString("F2") + "초에 끝 · 매크로 " + (p.Macro ? "켜짐" : "꺼짐") + (ProbeError.Length > 0 ? " · " + ProbeError : ""));
             sb.AppendLine("판 요약: " + SumLine(s));
             sb.AppendLine();
             sb.AppendLine("모드: " + ModsLong());
@@ -252,7 +320,8 @@ namespace TabeopMacro.Game
             sb.Append(HarmonyOverlaps());
             sb.AppendLine();
             long from = now - 3 * Stopwatch.Frequency;
-            sb.AppendLine("죽기 전 3초 키 (곡 초 · 키 · 누름/뗌 · 손/매크로 · 키가 이 모드 훅까지 ms · 탐침 앞 ms · 탐침 뒤 ms · 체인 전체 ms):");
+            sb.AppendLine("죽기 전 3초 키 (곡 초 · 키 · 누름/뗌 · 손/매크로 · 키가 이 모드 훅까지 ms · 탐침 앞 ms · 탐침 뒤 ms · 체인 전체 ms"
+                + " · 바깥 탐침이 있으면: 탐침 뒤 중 게임 입력 몫 / 먼저 켠 프로그램 몫):");
             int n = Math.Min(keyN, KeyCap);
             var lines = new List<string>();
             for (int k = 1; k <= n; k++)
@@ -260,10 +329,11 @@ namespace TabeopMacro.Game
                 KeyRec r = keys[(keyN - k) % KeyCap];
                 if (r.In < from) break;
                 double before = unchecked((int)(r.InTick - r.EvTick));
-                lines.Add(string.Format("  {0,8:F3}  {1,-6} {2}  {3}  {4,4:F0}  {5,6}  {6,6}  {7,6}{8}",
+                lines.Add(string.Format("  {0,8:F3}  {1,-6} {2}  {3}  {4,4:F0}  {5,6}  {6,6}  {7,6}{8}{9}",
                     RealAt(r.In), KeyNames.NameOf(r.Vk), r.Down ? "누름" : "뗌  ", r.Injected ? "매크로" : "손    ", before,
                     r.ProbeIn != 0 ? Ms(r.In, r.ProbeIn).ToString("F1") : "-", r.ProbeIn != 0 && r.ProbeOut != 0 ? Ms(r.ProbeIn, r.ProbeOut).ToString("F1") : "-",
-                    r.Out != 0 ? Ms(r.In, r.Out).ToString("F1") : "-", r.Blocked ? "  (게임에 안 보냄)" : ""));
+                    r.Out != 0 ? Ms(r.In, r.Out).ToString("F1") : "-", r.Game >= 0 ? string.Format("  {0,6:F1} / {1,6:F1}", r.Game, r.Outer) : "",
+                    r.Blocked ? "  (게임에 안 보냄)" : ""));
             }
             lines.Reverse();
             foreach (string l in lines) sb.AppendLine(l);
