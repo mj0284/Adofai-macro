@@ -161,6 +161,7 @@ namespace TabeopMacro.Game
             int m = wParam.ToInt32();
             bool down = m == 0x0100 || m == 0x0104;           // WM_KEYDOWN, WM_SYSKEYDOWN
             bool injected = (flags & 0x10) != 0;               // 매크로가 보낸 키
+            int di = Diag.On ? Diag.KeyIn(vk, down, injected, (uint)Marshal.ReadInt32(lParam, 12)) : -1;   // 진단 로그 (3.0.22)
 
             // 재생 중 Esc: 바로 누름을 멈추고 1초 키 막기
             if (down && !injected && vk == 0x1B)
@@ -172,6 +173,7 @@ namespace TabeopMacro.Game
             if (down && vk != 0x1B && vk != PassVk && Stopwatch.GetTimestamp() < Interlocked.Read(ref blockUntil) && GameForeground())
             {
                 BlockedAfter++;
+                Diag.Blocked(di);
                 return (IntPtr)1;
             }
 
@@ -190,19 +192,24 @@ namespace TabeopMacro.Game
                 if (Capturing && GameForeground())
                 {
                     if (down && Captured == 0) Captured = vk;
+                    Diag.Blocked(di);
                     return (IntPtr)1;                          // 키 지정 중에는 게임·윈도우 모두에 안 보냄
                 }
                 // 매크로가 치는 동안 손으로 누른 키는 게임에도 안 보낸다 (뗌은 보낸다: 미리 눌려 있던 키가 풀리게)
                 if (BlockPhysical && down && !AlwaysPass(vk) && GameForeground())
                 {
                     BlockedPhysical++;
+                    Diag.Blocked(di);
                     return (IntPtr)1;
                 }
             }
 
             // 다음 훅(게임의 비동기 입력)에는 넘겨 주고, 윈도우 단축키 처리만 막는다
             long c0 = Stopwatch.GetTimestamp();
+            Diag.CurIdx = di;   // 탐침 훅이 이 기록에 받은 시각을 쓴다
             IntPtr r = CallNextHookEx(hook, nCode, wParam, lParam);
+            Diag.KeyOut(di);
+            Diag.CurIdx = -1;
             if (injected)
             {
                 double ms = (Stopwatch.GetTimestamp() - c0) * 1000.0 / Stopwatch.Frequency;

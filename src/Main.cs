@@ -29,7 +29,7 @@ namespace TabeopMacro
             modEntry.OnToggle = OnToggle;
             modEntry.OnGUI = OnGUI;
             modEntry.OnSaveGUI = e => Settings.Save(settingsPath);
-            modEntry.OnUnload = e => { Destroy(); KeyHook.Stop(); return true; };
+            modEntry.OnUnload = e => { Destroy(); KeyHook.Stop(); Diag.Shutdown(); return true; };
             return true;
         }
 
@@ -117,6 +117,13 @@ namespace TabeopMacro
 
             GUILayout.Space(8);
             s.ShowOverlay = GUILayout.Toggle(s.ShowOverlay, " 화면에 키 표시");
+            GUILayout.Space(8);
+            s.DiagLog = GUILayout.Toggle(s.DiagLog, " 진단 로그 (갑자기 죽는 원인 찾기): 손으로 칠 때도 키가 게임에 들어가기까지 걸린 시간 · 프레임 · 모드 목록을 기록");
+            if (s.DiagLog)
+            {
+                GUILayout.Label("   판마다 요약은 모드 폴더 diag\\판요약.txt, 죽으면 죽기 전 3초를 diag 폴더에 파일로. 모드를 하나씩 끄고 돌려 보면 어느 모드 때 키가 늦는지 비교된다.");
+                if (Diag.ProbeError.Length > 0) GUILayout.Label("   ⚠ " + Diag.ProbeError);
+            }
 
             GUILayout.Space(8);
             GUILayout.Label("· 게임의 비동기 입력을 켜 둘 것. 같은 키를 한 순간에 여러 번 누르는 재입력은 비동기 입력에서만 세어짐.");

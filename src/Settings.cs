@@ -27,6 +27,7 @@ namespace TabeopMacro
         public int Base = 0;
         public bool ShowOverlay = true;
         public bool BlockShortcuts = true;       // 레벨 안에서 매크로가 켜져 있으면 Alt·Win 단축키 막기
+        public bool DiagLog = false;             // 진단 로그 (3.0.22): 손으로 칠 때도 키·프레임·모드를 기록, 죽으면 diag 폴더에 파일
 
         // ---- 고정 값 (설정 창에 없음) ----
         public const float HandBpm = 1200f;      // 양손 최대 손속 (사용자 규칙 3.0)
@@ -235,6 +236,7 @@ namespace TabeopMacro
                 s.Base = s.Base == 1 ? 1 : 0;
                 if (d.TryGetValue("ShowOverlay", out v)) bool.TryParse(v, out s.ShowOverlay);
                 if (d.TryGetValue("BlockShortcuts", out v)) bool.TryParse(v, out s.BlockShortcuts); // 2.5부터. 없으면 켬
+                if (d.TryGetValue("DiagLog", out v)) bool.TryParse(v, out s.DiagLog);               // 3.0.22부터. 없으면 끔
                 // 2.x의 세부 설정(손속·롤 방식·순환 방식·손가락 간격 등)은 읽지 않는다 (3.0부터 고정 값)
             }
             catch { }
@@ -260,6 +262,7 @@ namespace TabeopMacro
                     "Base=" + Base,
                     "ShowOverlay=" + ShowOverlay,
                     "BlockShortcuts=" + BlockShortcuts,
+                    "DiagLog=" + DiagLog,
                 });
             }
             catch { }

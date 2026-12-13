@@ -46,6 +46,9 @@ namespace TabeopMacro.Core
             ThumbAfterIndex(plan, layout, o, true);          // 검지부터 고치며 새로 생긴 검지 뒤로도 엄지를
             SweepOrder(plan, layout, o);                     // 한 손 롤·타격의 누르는 차례는 밖안 (3.0.21)
             FixSinglePalms(plan, layout, o);                 // 엄지 차례를 돌리며 동타에 손날 하나가 끼면 다시
+            // 손날 고치기가 동타 첫 음의 손날을 엄지로 바꿔 엄지가 검지 앞에 오면 한 번 더 (3.0.22, 사용자 "엄지는 항상 검지보다 나중이야")
+            plan.ThumbOrderLeft = 0;
+            ThumbAfterIndex(plan, layout, o, true);
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
             CountBeyondKeys(plan, layout, o);
@@ -815,6 +818,8 @@ namespace TabeopMacro.Core
         //  자리에서 엄지만 빼서 검지 뒤로 (손가락·손날 차례는 그대로, 엄지는 안쪽 엄지부터: … 중 → 검 → 엄지 → 엄지2). 키 묶음은 그대로, 누르는 차례만.
         //  같은 타격·롤·짝 안에서만 옮겨서 엄지가 손가락 없는 동작에 혼자 남지 않는다. 같은 순간(동타) 안은 Lead가 검지 먼저.
         //  차례를 돌린 뒤 새로 혼자가 된 엄지·손날(두 번 모두)이나 새로 검지부터 안 이어진 누름(마지막 번)이 생기면 그 둘레의 돌리기를 되돌린다
+        const double ThumbRepressFloor = 0.020;
+
         static void ThumbAfterIndex(Plan plan, Layout layout, FingerOptions o, bool final)
         {
             HashSet<int> lone0 = LoneThumbSet(plan, layout);
@@ -931,7 +936,9 @@ namespace TabeopMacro.Core
                     for (int k = 0; k < thumbs.Count; k++) order.Add(k);
                     order.Sort((x, y) => { int c = ((int)layout.Roles[thumbs[x]]).CompareTo((int)layout.Roles[thumbs[y]]); return c != 0 ? c : x.CompareTo(y); });
                     foreach (int k in order) { keys.Add(thumbs[k]); labels.Add(thumbLabels[k]); }
-                    // 옮긴 키가 같은 키의 앞뒤 누름에 더 붙어 회복의 절반 안으로 들어가면 그대로 둔다 (검지가 앞 검지와 같은 순간이 되는 것 등)
+                    // 옮긴 키가 같은 키의 앞뒤 누름에 ThumbRepressFloor(20ms)보다 더 붙으면 그대로 둔다 (3.0.22: 예전엔 회복의 절반 —
+                    //  사용자 "엄지는 항상 검지보다 나중이야 … 게임에서 못받을 위험은 아마 없을텐데", CROWN 촘촘한 동타·16키 폭타에 15곳 남았다.
+                    //  인페르노 3.0.20 죽음은 같은 키 14.7ms라 그보다 붙는 곳만 막는다)
                     var block = new HashSet<int>();
                     for (int k = first; k <= q; k++) block.Add(seq[k]);
                     bool tooClose = false;
@@ -939,7 +946,7 @@ namespace TabeopMacro.Core
                     {
                         int at = seq[first + k], slot = keys[k];
                         if (notes[at].Slot == slot) continue;
-                        double half = 0.5 * o.RecoveryOf(layout.Roles[slot], layout.Hand[slot]);
+                        double half = ThumbRepressFloor;
                         double tNew = notes[at].Time, tOld = double.NaN;
                         foreach (int j in block) if (notes[j].Slot == slot) tOld = notes[j].Time;
                         for (int j = 0; j < notes.Count && !tooClose; j++)

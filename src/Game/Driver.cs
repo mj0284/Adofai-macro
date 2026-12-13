@@ -46,12 +46,15 @@ namespace TabeopMacro.Game
             if (Instance == this) Instance = null;
         }
 
-        void OnApplicationQuit() { Sender.Shutdown(); GcControl.Resume(); }
+        void OnApplicationQuit() { Sender.Shutdown(); GcControl.Resume(); Diag.Shutdown(); }
+        bool diagFramed;
 
         void Update()
         {
             Settings s = Main.Settings;
             if (s == null) return;
+            Diag.Apply(s.DiagLog);
+            diagFramed = false;
             CheckHotkey(s);
             if (!session) { EnsureLayout(s); LimiterWatch.Refresh(layout); }
 
@@ -60,6 +63,7 @@ namespace TabeopMacro.Game
             try { inLevel = UpdateCore(s); }
             finally
             {
+                if (!diagFramed) Diag.Frame(false, "", false, 0, 1, session);
                 int toggle;
                 KeyHook.PassVk = KeyNames.TryParse(s.ToggleKey ?? "", out toggle) ? toggle : 0;
                 KeyHook.BlockShift = s.UsesVk(0x10, 0xA0, 0xA1);
@@ -97,6 +101,8 @@ namespace TabeopMacro.Game
                 // Checkpoint = 체크포인트에서 시작할 때의 카운트다운 (3.0.3까지는 이 상태를 몰라서 PlayerControl이 된 뒤에야 붙었다)
                 bool waiting = state == "Countdown" || state == "Checkpoint";
                 bool playing = (state == "PlayerControl" || waiting) && !paused;
+                Diag.Frame(true, state, paused, real, pitch, session);   // 진단 로그 (3.0.22, 손으로 칠 때도)
+                diagFramed = true;
                 if (!s.Armed) { Stop("꺼짐"); lastReal = real; return true; }
                 if (!Application.isFocused) { Stop("일시 중지 (게임 창 밖)"); lastReal = real; return true; }
                 if (GameBridge.Auto()) { Stop("게임 자동 플레이(오토) 켜져 있음"); lastReal = real; return true; }

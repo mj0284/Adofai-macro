@@ -1,0 +1,351 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using TabeopMacro.Core;
+using UnityModManagerNet;
+
+namespace TabeopMacro.Game
+{
+    // 진단 로그 모드 (3.0.22, 사용자 "갑자기 죽는문제가 있었는데 아마 내 컴퓨터 문제인거같아 모드충돌같은거일수 있으니 로그 모드 만들어서 테스트 해보자").
+    //  매크로를 켜지 않고 손으로 칠 때도 레벨 안에서는 늘 기록한다:
+    //  - 키마다: 키가 생긴 시각(윈도우 이벤트 시각) → 이 모드 훅이 받기까지, 이 모드 훅 뒤 체인(다음 훅들)이 키를 넘겨받아 끝내기까지.
+    //    체인은 "탐침 훅"으로 둘로 나눈다: 탐침은 모드를 읽을 때 한 번 단다 → 그 뒤에 단 훅(TUFReplay 같은 모드·게임 뒤에 켠 프로그램)은 탐침 앞,
+    //    그 전에 단 훅(게임 비동기 입력·게임보다 먼저 켠 프로그램)은 탐침 뒤. 이 모드 훅은 판마다 다시 달아 맨 앞.
+    //  - 프레임마다: 프레임 길이, 곡 위치, GC 횟수.
+    //  - 판이 끝날 때 요약 한 줄 (Player.log와 diag/판요약.txt), 죽으면 죽기 전 3초를 diag/ 파일로 (키·긴 프레임·모드 목록·하모니 패치가 겹치는 게임 함수).
+    //  훅 안에서는 미리 잡아 둔 배열에 숫자만 쓴다 (할당 없음).
+    internal static class Diag
+    {
+        public static volatile bool On;
+        const int KeyCap = 8192, FrameCap = 32768;
+        struct KeyRec
+        {
+            public long In, Out, ProbeIn, ProbeOut;   // Stopwatch 시각 (0 = 없음)
+            public int Vk;
+            public bool Down, Injected, Blocked;
+            public uint EvTick, InTick;              // 윈도우 이벤트 시각 · 이 모드 훅이 받은 시각 (GetTickCount ms)
+        }
+        struct FrameRec { public long Qpc; public double Real, Pitch; public float Dt; public int Gc; public bool Playing; }
+        static readonly KeyRec[] keys = new KeyRec[KeyCap];
+        static readonly FrameRec[] frames = new FrameRec[FrameCap];
+        static int keyN, frameN;
+        public static volatile int CurIdx = -1;     // 이 모드 훅이 다음 훅을 부르는 중인 기록 (탐침이 그 기록에 쓴다)
+
+        [DllImport("kernel32.dll")] static extern uint GetTickCount();
+
+        // ---- 훅 스레드에서 ----
+        public static int KeyIn(int vk, bool down, bool injected, uint evTick)
+        {
+            if (!On) return -1;
+            int i = keyN % KeyCap;
+            keys[i] = new KeyRec { In = Stopwatch.GetTimestamp(), Vk = vk, Down = down, Injected = injected, EvTick = evTick, InTick = GetTickCount() };
+            keyN++;
+            return i;
+        }
+        public static void Blocked(int i) { if (i >= 0) keys[i].Blocked = true; }
+        public static void KeyOut(int i) { if (i >= 0) keys[i].Out = Stopwatch.GetTimestamp(); }
+
+        // ---- 탐침 훅 (자기 스레드 + 메시지 루프) ----
+        delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        [StructLayout(LayoutKind.Sequential)]
+        struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr hMod, uint threadId);
+        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);
+        [DllImport("user32.dll")] static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        static readonly LowLevelKeyboardProc probeProc = Probe;
+        static IntPtr probe = IntPtr.Zero;
+        static Thread probeThread;
+        static uint probeTid;
+        public static string ProbeError = "";
+
+        static IntPtr Probe(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode < 0) return CallNextHookEx(probe, nCode, wParam, lParam);
+            int i = CurIdx;
+            if (i >= 0 && keys[i].ProbeIn == 0 && keys[i].Vk == Marshal.ReadInt32(lParam, 0)) keys[i].ProbeIn = Stopwatch.GetTimestamp(); else i = -1;
+            IntPtr r = CallNextHookEx(probe, nCode, wParam, lParam);
+            if (i >= 0) keys[i].ProbeOut = Stopwatch.GetTimestamp();
+            return r;
+        }
+
+        static void ProbeLoop()
+        {
+            try
+            {
+                probeTid = GetCurrentThreadId();
+                probe = SetWindowsHookEx(13, probeProc, GetModuleHandle(null), 0);
+                if (probe == IntPtr.Zero) { ProbeError = "탐침 훅 설치 실패 (" + Marshal.GetLastWin32Error() + ")"; return; }
+                MSG msg;
+                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+            }
+            catch (Exception e) { ProbeError = e.Message; }
+            finally
+            {
+                if (probe != IntPtr.Zero) UnhookWindowsHookEx(probe);
+                probe = IntPtr.Zero;
+            }
+        }
+
+        // 설정을 따라 켜고 끈다 (Driver.Update에서 매 프레임)
+        public static void Apply(bool want)
+        {
+            if (want == On) return;
+            On = want;
+            if (want && probeThread == null && Native.IsWindows)
+            {
+                probeThread = new Thread(ProbeLoop) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "TabeopMacro DiagProbe" };
+                probeThread.Start();
+                Main.Log("진단 로그 켬 (탐침 훅 설치)");
+            }
+            else if (!want)
+            {
+                if (probeThread != null && probeTid != 0) PostThreadMessage(probeTid, 0x0012, IntPtr.Zero, IntPtr.Zero);
+                probeThread = null; probeTid = 0;
+                Main.Log("진단 로그 끔");
+            }
+        }
+
+        public static void Shutdown() { Apply(false); }
+
+        // ---- 메인 스레드: 프레임마다 ----
+        static long lastFrame;
+        static bool wasPlaying;
+        static long playStart;
+        static double playStartReal, lastReal;
+        static int playGc0;
+        static string levelName = "";
+
+        public static void Frame(bool inLevel, string state, bool paused, double real, double pitch, bool macro)
+        {
+            if (!On) { wasPlaying = false; return; }
+            long now = Stopwatch.GetTimestamp();
+            float dt = lastFrame == 0 ? 0 : (float)((now - lastFrame) * 1000.0 / Stopwatch.Frequency);
+            lastFrame = now;
+            bool playing = inLevel && !paused && (state == "PlayerControl" || state == "Countdown" || state == "Checkpoint");
+            int gc = GC.CollectionCount(0);
+            frames[frameN % FrameCap] = new FrameRec { Qpc = now, Real = real, Pitch = pitch > 0 ? pitch : 1, Dt = dt, Gc = gc, Playing = playing };
+            frameN++;
+            // 판 시작 · 끝 (되감기 = 재시작도 끝)
+            bool rewind = wasPlaying && playing && real < lastReal - 0.05;
+            if (wasPlaying && (!playing || rewind))
+            {
+                string why = rewind ? "재시작" : state == "Fail" || state == "Fail2" ? "죽음" : state == "Won" ? "클리어" : paused ? "일시정지" : !inLevel ? "레벨 나감" : state;
+                End(why, now, macro);
+            }
+            if (playing && (!wasPlaying || rewind))
+            {
+                playStart = now; playStartReal = real; playGc0 = gc;
+                string lp = GameBridge.LevelPath();
+                levelName = string.IsNullOrEmpty(lp) ? "?" : Path.GetFileName(Path.GetDirectoryName(lp) ?? "") + "/" + Path.GetFileName(lp);
+                KeyHook.Reinstall();   // 이 모드 훅을 맨 앞에 (손으로 칠 때도)
+            }
+            wasPlaying = playing;
+            if (playing) lastReal = real;
+        }
+
+        // ---- 판 끝: 요약 (죽으면 파일) ----
+        sealed class Sum
+        {
+            public int Keys, Hand, Macro, Blocked, SlowChain, SlowBefore;
+            public double MaxBefore, MaxChain, MaxPre, MaxPost, MaxFrame; public int LongFrames, Gc;
+            public double MaxChainAt = double.NaN, MaxFrameAt = double.NaN;
+        }
+
+        static double Ms(long a, long b) { return (b - a) * 1000.0 / Stopwatch.Frequency; }
+
+        // Stopwatch 시각 → 곡 위치(실제 초): 그 시각 바로 앞 프레임에서 이어 셈
+        static double RealAt(long qpc)
+        {
+            int n = Math.Min(frameN, FrameCap);
+            for (int k = 1; k <= n; k++)
+            {
+                FrameRec f = frames[(frameN - k) % FrameCap];
+                if (f.Qpc <= qpc) return f.Real + (qpc - f.Qpc) / (double)Stopwatch.Frequency;
+            }
+            return double.NaN;
+        }
+
+        static Sum Summarize(long from, long to)
+        {
+            var s = new Sum();
+            int n = Math.Min(keyN, KeyCap);
+            for (int k = 1; k <= n; k++)
+            {
+                KeyRec r = keys[(keyN - k) % KeyCap];
+                if (r.In < from) break;
+                if (r.In > to) continue;
+                s.Keys++;
+                if (r.Injected) s.Macro++; else s.Hand++;
+                if (r.Blocked) { s.Blocked++; continue; }
+                double before = unchecked((int)(r.InTick - r.EvTick));
+                if (before >= 0 && before < 5000) { s.MaxBefore = Math.Max(s.MaxBefore, before); if (before > 20) s.SlowBefore++; }
+                if (r.Out != 0)
+                {
+                    double ch = Ms(r.In, r.Out);
+                    if (ch > s.MaxChain) { s.MaxChain = ch; s.MaxChainAt = RealAt(r.In); }
+                    if (ch > 8) s.SlowChain++;
+                }
+                if (r.ProbeIn != 0) s.MaxPre = Math.Max(s.MaxPre, Ms(r.In, r.ProbeIn));
+                if (r.ProbeIn != 0 && r.ProbeOut != 0) s.MaxPost = Math.Max(s.MaxPost, Ms(r.ProbeIn, r.ProbeOut));
+            }
+            int fn = Math.Min(frameN, FrameCap);
+            int gcFirst = -1, gcLast = -1;
+            for (int k = 1; k <= fn; k++)
+            {
+                FrameRec f = frames[(frameN - k) % FrameCap];
+                if (f.Qpc < from) break;
+                if (f.Qpc > to) continue;
+                if (gcLast < 0) gcLast = f.Gc;
+                gcFirst = f.Gc;
+                if (!f.Playing) continue;
+                if (f.Dt > s.MaxFrame) { s.MaxFrame = f.Dt; s.MaxFrameAt = f.Real; }
+                if (f.Dt > 20) s.LongFrames++;
+            }
+            s.Gc = gcFirst >= 0 ? gcLast - gcFirst : 0;
+            return s;
+        }
+
+        static string SumLine(Sum s)
+        {
+            return string.Format("키 {0}개(손 {1} · 매크로 {2}{3}) · 키가 이 모드 훅까지 최대 {4:F0}ms(20ms 넘음 {5}번) · 이 모드 훅 뒤 체인 최대 {6:F1}ms{7}(8ms 넘음 {8}번)"
+                + " = 탐침 앞 훅들(나중에 단 훅: TUFReplay 등) 최대 {9:F1}ms · 탐침 뒤 훅들(게임 입력·먼저 켠 프로그램) 최대 {10:F1}ms · 가장 긴 프레임 {11:F0}ms{12}(20ms 넘음 {13}번) · GC {14}번",
+                s.Keys, s.Hand, s.Macro, s.Blocked > 0 ? " · 막음 " + s.Blocked : "", s.MaxBefore, s.SlowBefore, s.MaxChain,
+                double.IsNaN(s.MaxChainAt) ? "" : " (곡 " + s.MaxChainAt.ToString("F2") + "초)", s.SlowChain, s.MaxPre, s.MaxPost,
+                s.MaxFrame, double.IsNaN(s.MaxFrameAt) ? "" : " (곡 " + s.MaxFrameAt.ToString("F2") + "초)", s.LongFrames, s.Gc);
+        }
+
+        static void End(string why, long now, bool macro)
+        {
+            try
+            {
+                Sum s = Summarize(playStart, now);
+                string line = "진단: 판 끝 (" + why + ") " + levelName + " 곡 " + playStartReal.ToString("F1") + "~" + lastReal.ToString("F1") + "초 · " + SumLine(s);
+                Main.Log(line);
+                string dir = Path.Combine(Main.ModPath, "diag");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "판요약.txt"), DateTime.Now.ToString("MM-dd HH:mm:ss") + " " + (macro ? "[매크로] " : "[손] ") + line.Substring(4)
+                    + " · 모드 " + ModsShort() + Environment.NewLine, Encoding.UTF8);
+                if (why == "죽음") Dump(why, now, s, macro, dir);
+            }
+            catch (Exception e) { Main.Log("진단 로그 쓰기 실패: " + e.Message); }
+        }
+
+        static void Dump(string why, long now, Sum s, bool macro, string dir)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("TabeopMacro 진단 로그 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " · " + why + " · " + levelName);
+            sb.AppendLine("곡 " + playStartReal.ToString("F2") + "초에 시작해 " + lastReal.ToString("F2") + "초에 끝 · 매크로 " + (macro ? "켜짐" : "꺼짐") + (ProbeError.Length > 0 ? " · " + ProbeError : ""));
+            sb.AppendLine("판 요약: " + SumLine(s));
+            sb.AppendLine();
+            sb.AppendLine("모드: " + ModsLong());
+            sb.AppendLine("하모니 패치가 겹치는 게임 함수 (모드 둘 넘게):");
+            sb.Append(HarmonyOverlaps());
+            sb.AppendLine();
+            long from = now - 3 * Stopwatch.Frequency;
+            sb.AppendLine("죽기 전 3초 키 (곡 초 · 키 · 누름/뗌 · 손/매크로 · 키가 이 모드 훅까지 ms · 탐침 앞 ms · 탐침 뒤 ms · 체인 전체 ms):");
+            int n = Math.Min(keyN, KeyCap);
+            var lines = new List<string>();
+            for (int k = 1; k <= n; k++)
+            {
+                KeyRec r = keys[(keyN - k) % KeyCap];
+                if (r.In < from) break;
+                double before = unchecked((int)(r.InTick - r.EvTick));
+                lines.Add(string.Format("  {0,8:F3}  {1,-6} {2}  {3}  {4,4:F0}  {5,6}  {6,6}  {7,6}{8}",
+                    RealAt(r.In), KeyNames.NameOf(r.Vk), r.Down ? "누름" : "뗌  ", r.Injected ? "매크로" : "손    ", before,
+                    r.ProbeIn != 0 ? Ms(r.In, r.ProbeIn).ToString("F1") : "-", r.ProbeIn != 0 && r.ProbeOut != 0 ? Ms(r.ProbeIn, r.ProbeOut).ToString("F1") : "-",
+                    r.Out != 0 ? Ms(r.In, r.Out).ToString("F1") : "-", r.Blocked ? "  (게임에 안 보냄)" : ""));
+            }
+            lines.Reverse();
+            foreach (string l in lines) sb.AppendLine(l);
+            sb.AppendLine();
+            sb.AppendLine("죽기 전 3초 긴 프레임 (12ms 넘는 것, 곡 초 · ms · GC 누적):");
+            int fn = Math.Min(frameN, FrameCap);
+            var fl = new List<string>();
+            for (int k = 1; k <= fn; k++)
+            {
+                FrameRec f = frames[(frameN - k) % FrameCap];
+                if (f.Qpc < from) break;
+                if (f.Dt > 12) fl.Add(string.Format("  {0,8:F3}  {1,5:F0}ms  GC {2}", f.Real, f.Dt, f.Gc));
+            }
+            fl.Reverse();
+            foreach (string l in fl) sb.AppendLine(l);
+            if (fl.Count == 0) sb.AppendLine("  없음");
+            string file = Path.Combine(dir, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "_" + why + ".txt");
+            File.WriteAllText(file, sb.ToString(), Encoding.UTF8);
+            Main.Log("진단: 죽기 전 3초를 " + Path.GetFileName(file) + " (모드 폴더 diag)에 남김");
+        }
+
+        // ---- 모드 목록 · 하모니 패치 ----
+        static string ModsShort()
+        {
+            var list = new List<string>();
+            try { foreach (UnityModManager.ModEntry m in UnityModManager.modEntries) if (m.Enabled) list.Add(m.Info.Id); } catch { }
+            return string.Join(",", list.ToArray());
+        }
+
+        static string ModsLong()
+        {
+            var list = new List<string>();
+            try
+            {
+                foreach (UnityModManager.ModEntry m in UnityModManager.modEntries)
+                    list.Add(m.Info.Id + " " + m.Info.Version + (m.Enabled ? (m.Active ? "" : " (켜짐·안 돎)") : " (꺼짐)"));
+            }
+            catch (Exception e) { list.Add("목록 못 읽음: " + e.Message); }
+            return string.Join(", ", list.ToArray());
+        }
+
+        static string harmonyCache;
+        static string HarmonyOverlaps()
+        {
+            if (harmonyCache != null) return harmonyCache;
+            var sb = new StringBuilder();
+            try
+            {
+                var seen = new HashSet<string>();
+                int shown = 0;
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type h = null;
+                    try { h = a.GetType("HarmonyLib.Harmony"); } catch { }
+                    if (h == null) continue;
+                    MethodInfo all = h.GetMethod("GetAllPatchedMethods", BindingFlags.Public | BindingFlags.Static);
+                    MethodInfo info = h.GetMethod("GetPatchInfo", BindingFlags.Public | BindingFlags.Static);
+                    if (all == null || info == null) continue;
+                    var methods = all.Invoke(null, null) as IEnumerable;
+                    if (methods == null) continue;
+                    foreach (object mo in methods)
+                    {
+                        MethodBase m = mo as MethodBase;
+                        if (m == null) continue;
+                        string name = (m.DeclaringType != null ? m.DeclaringType.Name + "." : "") + m.Name;
+                        object pi = info.Invoke(null, new object[] { m });
+                        if (pi == null) continue;
+                        PropertyInfo op = pi.GetType().GetProperty("Owners");
+                        var owners = op == null ? null : op.GetValue(pi, null) as IEnumerable;
+                        if (owners == null) continue;
+                        var os = new List<string>();
+                        foreach (object o in owners) if (o != null && !os.Contains(o.ToString())) os.Add(o.ToString());
+                        if (os.Count < 2 || !seen.Add(name + "|" + a.FullName)) continue;
+                        if (shown++ < 60) sb.AppendLine("  " + name + " ← " + string.Join(", ", os.ToArray()));
+                    }
+                }
+                if (shown == 0) sb.AppendLine("  없음");
+                else if (shown > 60) sb.AppendLine("  … 그 밖 " + (shown - 60) + "개");
+            }
+            catch (Exception e) { sb.AppendLine("  못 읽음: " + e.Message); }
+            harmonyCache = sb.ToString();
+            return harmonyCache;
+        }
+    }
+}
