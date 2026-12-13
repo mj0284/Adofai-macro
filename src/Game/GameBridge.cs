@@ -24,6 +24,10 @@ namespace TabeopMacro.Game
         static Func<object, object> ctrlCurrFloor;   // scrController.currFloor (행성이 지금 있는 타일)
         static Func<object, int> fSeqId;             // scrFloor.seqID (타일 번호)
         static Func<int> checkpointNum;              // GCS.checkpointNum (체크포인트 시작 타일)
+        // 에디터 (3.0.21: 켜기 단축키로 선택한 타일부터 한 판 재생)
+        static Func<object> editorInst;              // scnEditor.instance
+        static Func<object, bool> editorPlayMode;    // scnEditor.playMode (재생 중이면 true, Esc로 편집에 돌아오면 false)
+        static MethodInfo editorPlay;                // scnEditor.Play() = 에디터 재생 단축키 (타일 하나를 골랐으면 그 타일부터)
 
         static Type floorType;
         static Func<object, double> fEntry, fSpeed;
@@ -84,6 +88,13 @@ namespace TabeopMacro.Game
                 if (tGCS != null) checkpointNum = StaticGetter<int>(tGCS, null, "checkpointNum", "_checkpointNum");
                 Type tADOBase = game.GetType("ADOBase");
                 if (tADOBase != null) levelPath = StaticGetter<object>(tADOBase, null, "levelPath");
+                Type tEditor = game.GetType("scnEditor");
+                if (tEditor != null)
+                {
+                    editorInst = StaticGetter<object>(tEditor, null, "instance");
+                    editorPlayMode = Getter<bool>(tEditor, null, "playMode");
+                    editorPlay = tEditor.GetMethod("Play", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                }
 
                 if (missing.Count > 0) { Error = "게임에서 못 찾은 멤버: " + string.Join(", ", missing.ToArray()); return; }
                 Ready = true;
@@ -144,6 +155,43 @@ namespace TabeopMacro.Game
         }
 
         public static double SongPos(object cond) { return condSongPos(cond); }
+
+        static object Editor()
+        {
+            if (editorInst == null) return null;
+            object e = editorInst();
+            UnityEngine.Object u = e as UnityEngine.Object;
+            return u == null ? null : e;   // 장면을 나가 없어진 에디터는 null (유니티 객체 비교)
+        }
+
+        // 레벨 에디터에서 편집 중(재생하지 않음)이면 true
+        public static bool EditorEditing()
+        {
+            try
+            {
+                object e = Editor();
+                return e != null && editorPlayMode != null && !editorPlayMode(e);
+            }
+            catch { return false; }
+        }
+
+        // 에디터의 재생 단축키와 같은 scnEditor.Play(): 고른 타일부터 재생. 못 하면 false
+        public static bool EditorPlay(out string error)
+        {
+            error = "";
+            try
+            {
+                object e = Editor();
+                if (e == null || editorPlay == null) { error = "에디터를 못 찾음"; return false; }
+                editorPlay.Invoke(e, null);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = (ex.InnerException ?? ex).Message;
+                return false;
+            }
+        }
 
         public static double Pitch(object cond)
         {

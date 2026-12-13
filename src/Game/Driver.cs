@@ -284,11 +284,15 @@ namespace TabeopMacro.Game
                 KeyHook.BlockFor(1.0);
                 // 켜기 단축키로 켜면 한 판만 치고 꺼진다 (3.0.20, 사용자 "매크로 키기 키 누르면 매크로를 킨채로 맵을 한번플레이한다음 꺼지게").
                 //  일시정지 메뉴·게임 창 밖으로 잠깐 나간 것은 판이 이어지므로 그대로
+                //  3.0.21: 에디터 재생을 Esc로 끝내 편집으로 돌아온 것(일시정지로 보임)도 판 끝 — 그대로 켜져 있어 손으로 꺼야 했다
                 Settings st = Main.Settings;
-                if (st != null && st.Armed && why != "일시정지" && why != "일시 중지 (게임 창 밖)" && why != "꺼짐")
+                bool ends = why != "일시정지" && why != "일시 중지 (게임 창 밖)" && why != "꺼짐";
+                string endWhy = why;
+                if (why == "일시정지" && GameBridge.EditorEditing()) { ends = true; endWhy = "에디터로 돌아감"; }
+                if (st != null && st.Armed && ends)
                 {
                     st.Armed = false;
-                    Main.Log("한 판 끝 (" + why + ") → 매크로 꺼짐");
+                    Main.Log("한 판 끝 (" + endWhy + ") → 매크로 꺼짐");
                 }
             }
             session = false;
@@ -350,6 +354,14 @@ namespace TabeopMacro.Game
             {
                 s.Armed = !s.Armed;
                 Main.Log("매크로 " + (s.Armed ? "켜짐" : "꺼짐"));
+                // 3.0.21: 에디터에서 편집 중이면 고른 타일부터 바로 한 판 재생 (에디터 재생 단축키와 같은 scnEditor.Play)
+                //  (사용자 "지정해놓은 키를 누르면 선택한 타일에서 매크로를 킨상태로 1회 맵 플레이를 하게")
+                if (s.Armed && !session && GameBridge.Ready && GameBridge.EditorEditing())
+                {
+                    string err;
+                    if (GameBridge.EditorPlay(out err)) Main.Log("에디터: 고른 타일부터 재생");
+                    else Main.Log("에디터 재생 못 함: " + err);
+                }
             }
             hotkeyWasDown = down;
         }

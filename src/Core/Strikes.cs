@@ -417,7 +417,9 @@ namespace TabeopMacro.Core
             // 타법이 고른 손가락을 그대로 쓴다 (사용자 규칙 3.0.1: 검지로 정한 음을 중지·약지로 바꾸지 않는다).
             // 회복의 절반도 안 지나 정말 다시 누를 수 없을 때만 같은 손의 쉰 손가락으로 바꾼다
             double need = proposed != null && k == 1 ? 0.5 * o.RecoveryOf(layout.Roles[proposed[0]], layout.Hand[proposed[0]]) : 0;
-            if (proposed != null && k == 1 && notes[members[0]].RollId < 0 && T - lastDown[proposed[0]] < need)
+            // 3.0.21: 반대 손으로 옮겨진 롤 음도 본다 (인페르노 3064·3065: 오른손 롤이 왼손으로 옮겨져 둘 다 왼 약지, 14.7ms 만에 같은 키 → 게임이 못 받아 죽음)
+            bool movedHand = k == 1 && notes[members[0]].Proposed >= 0 && sh >= 0 && layout.Hand[notes[members[0]].Proposed] != sh;
+            if (proposed != null && k == 1 && (notes[members[0]].RollId < 0 || movedHand) && T - lastDown[proposed[0]] < need)
             {
                 foreach (int key in usable)
                     if ((int)layout.Roles[key] < 4 && T - lastDown[key] >= o.RecoveryOf(layout.Roles[key], layout.Hand[key])) { proposed = null; break; }

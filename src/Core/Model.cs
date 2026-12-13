@@ -93,6 +93,7 @@ namespace TabeopMacro.Core
         public int ChordMoves;       // 한 손이 쓸고 난 바로 뒤 동타를 반대 손으로 옮긴 음 수 (3.0.14)
         public int ThumbReorders;    // 검지 앞에 붙은 엄지를 검지 뒤로 돌린 수 (3.0.14)
         public int ThumbOrderLeft;   // 같은 키 재입력·회복 때문에 검지 앞에 그대로 둔 엄지 수 (3.0.14)
+        public int SweepReorders;    // 한 손 롤·타격의 누르는 차례를 밖안으로 바로잡은 묶음 수 (3.0.21)
         public int PalmFixes;        // 손날 하나만 쓰던 것을 고친 음 수 (3.0.15)
         public int PalmLeft;         // 손날 하나만 쓰는데 못 고친 묶음 수 (3.0.15)
         // 16키로도 사람 손속을 못 지키는 음 (3.0.15): 손 속도 초과 타격 · 한 타격 안 재입력 · 같은 키를 회복의 절반 안에 다시
@@ -145,6 +146,9 @@ namespace TabeopMacro.Core
         // 타법상 동타로 보는 좁은 짝 (사용자 규칙 2.9.2): ChordGapSec보다 벌어져도 이 간격 이하이고 앞뒤 간격의 1/4 이하면
         // 한 동타(한 손 검지+중지)로 친다. 누르는 시각은 각자 타일 시각 그대로 (피포피포 230 BPM의 1/12박 = 21.7ms 짝)
         public double NarrowChordSec = 0.025;
+        // 반 간격 짝 (3.0.21, 사용자 인페르노 "동타를 검지 2개로", He He He 256·257 "오른손 약중"): 이 간격 이하이고 앞뒤 간격의 절반 이하인 홑음 짝도 동타.
+        //  인페르노 14.7ms 짝이 29.4ms마다(1/24박 짝, 1/12박 간격), He He He 19.8ms 짝 뒤 39.5ms 홑음(1/12박 짝 + 1/6박). 0이면 안 씀 (Settings 0.021)
+        public double NarrowHalfSec = 0;
         // 폭타 (3.0.7, 지퍼 Hello (BPM) 2024): 음 간격이 BarrageGapSec 이하로 BarrageMinNotes개 넘게 이어지고 평균 간격이 BarrageAvgSec 이하인 4키기반 구간.
         //  박 칸(BarrageBlockSec에 가장 가까운 1/2^n박, 2024는 1/8박 = 59ms)마다 음 수로 손마다 키 수를 정하고 덩어리째 손을 번갈아 친다.
         //  가까운 폭타끼리(BarrageClusterSec 안)는 같은 키 수. 누름 시간은 BarrageHoldSec (지퍼 폭타 레인 중앙값 50ms)

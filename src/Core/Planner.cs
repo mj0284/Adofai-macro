@@ -44,6 +44,7 @@ namespace TabeopMacro.Core
             ThumbAfterIndex(plan, layout, o, false);         // 엄지는 검지 바로 뒤에 (사용자 규칙 3.0.14)
             FixFingerGaps(plan, layout, o);                  // 손 동작의 손가락은 검지부터 빈틈없이 (사용자 규칙 3.0.12)
             ThumbAfterIndex(plan, layout, o, true);          // 검지부터 고치며 새로 생긴 검지 뒤로도 엄지를
+            SweepOrder(plan, layout, o);                     // 한 손 롤·타격의 누르는 차례는 밖안 (3.0.21)
             FixSinglePalms(plan, layout, o);                 // 엄지 차례를 돌리며 동타에 손날 하나가 끼면 다시
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
@@ -226,6 +227,7 @@ namespace TabeopMacro.Core
             if (plan.FingerGapFixes > 0) parts.Add("검지부터 이어 고침 " + plan.FingerGapFixes + (plan.FingerGapLeft > 0 ? " (홀드로 못 고침 " + plan.FingerGapLeft + ")" : ""));
             if (plan.PalmFixes > 0) parts.Add("손날 하나 → 고침 " + plan.PalmFixes + (plan.PalmLeft > 0 ? " (못 고침 " + plan.PalmLeft + ")" : ""));
             if (plan.ThumbReorders > 0) parts.Add("엄지를 검지 뒤로 " + plan.ThumbReorders + (plan.ThumbOrderLeft > 0 ? " (못 바꿈 " + plan.ThumbOrderLeft + ")" : ""));
+            if (plan.SweepReorders > 0) parts.Add("누르는 차례 밖안으로 " + plan.SweepReorders);
             if (plan.ChordMoves > 0) parts.Add("쓸기 뒤 동타 반대 손 " + plan.ChordMoves + "음");
             if (plan.HighCells > 0) parts.Add("고BPM 반 박 쓸기 " + plan.HighCells + "음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
@@ -327,6 +329,28 @@ namespace TabeopMacro.Core
                 i = j;
             }
             return len;
+        }
+
+        // 한 손 2동타는 두 키를 같이 뗀다 (3.0.21, 사용자 "2동타처리할떄 떼는 시각 같은거도 고치고"): 손가락 둘(엄지·손날이 끼면 엄지 먼저 떼기 그대로)이
+        //  한 동타면 늦은 쪽(안쪽) 시각에 같이. 안 → 밖으로 누르니(3.0.8) 안쪽 레인이 누른 간격만큼 길다 ("2동타는 안이 굵고 밖이 짧은 레인").
+        //  예전엔 바깥 키를 0.75배로 먼저 떼서 인페르노 14.7ms 짝이 오 검 101ms · 중 67ms — 바깥이 19ms 먼저 끝났다.
+        //  한 순간에 같이 누르는 동타(동시입력 간격 5ms 안)는 같이 떼면 레인 길이가 같아지니 예전처럼 안쪽 1.35배 · 바깥 0.75배
+        static void PairChordUp(List<Note> notes, Use[] useOf, Layout layout, FingerOptions o, bool[] shot)
+        {
+            int n = notes.Count;
+            for (int i = 0; i + 1 < n; i++)
+            {
+                Note a = notes[i], b = notes[i + 1];
+                if (a.Chord < 0 || a.Chord != b.Chord || (i + 2 < n && notes[i + 2].Chord == a.Chord) || (i > 0 && notes[i - 1].Chord == a.Chord)) continue;
+                if (a.Slot < 0 || b.Slot < 0 || layout.Hand[a.Slot] != layout.Hand[b.Slot] || a.Barrage || b.Barrage || a.IsHold || b.IsHold) continue;
+                if ((int)layout.Roles[a.Slot] >= 4 || (int)layout.Roles[b.Slot] >= 4) continue;
+                Use ua = useOf[i], ub = useOf[i + 1];
+                if (ua == null || ub == null || ua.FixedUp || ub.FixedUp || shot[i] || shot[i + 1]) continue;
+                if (Math.Abs(ua.Down - ub.Down) <= o.SimulGapSec + 1e-9) continue;
+                double up = Math.Max(ua.Up, ub.Up);
+                ua.Up = up;
+                ub.Up = up;
+            }
         }
 
         // 3·4동타 레인: 가장 바깥 키는 가장 안쪽 키 레인의 (1 - 이 값)
@@ -476,6 +500,7 @@ namespace TabeopMacro.Core
             if (o.SyncRelease) SyncReleases(plan, useOf, layout, o, shot);
             ThumbLanes(notes, uses, useOf, layout);
             ThumbBeforeIndexUp(notes, uses, useOf, layout);
+            PairChordUp(notes, useOf, layout, o, shot);
             // 각도가 아주 작은 큰 동타: 같이 누르고 같이 짧게 뗀다 (위에서 고른 음, 묶음 떼기·엄지 레인 뒤에 덮어쓴다)
             for (int k = 0; k < notes.Count; k++) if (shot[k]) useOf[k].Up = shotT[k] + ShotgunSec;
 
@@ -977,6 +1002,125 @@ namespace TabeopMacro.Core
                 u.Up = up;
                 u.FixedUp = true;
             }
+        }
+
+        // 한 손 롤(같은 RollId)·한 타격(동타 아닌 음들)의 누르는 차례를 밖안(소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지 · 엄지2)으로 (3.0.21, 사용자
+        //  "12키 질주나 16키 5키 동타질주같은거 ... 레인일부가 누르는 순서나 떼는 시각 아니면 아예 키자체가 반대로 된거 처럼 레인이 나와").
+        //  같은 키들을 음 차례대로 다시 나눌 뿐이라 쓰는 키는 그대로. 동타가 낀 묶음(동타는 안 → 밖, 3.0.8)·재입력·홀드는 그대로,
+        //  바꾸면 그 키가 묶음 밖 같은 키 누름과 회복의 절반 안으로 붙으면 그대로.
+        //  예: 검지부터 고치기(FixFingerGaps)가 왼 소약중 쓸기의 소지를 검지로 옮겨 검 → 약 → 중 (He He He 81초), 폭타 덩어리 검 → 중
+        static void SweepOrder(Plan plan, Layout layout, FingerOptions o)
+        {
+            List<Note> notes = plan.Notes;
+            var groups = new List<List<int>>();
+            var byRoll = new Dictionary<int, List<int>>();
+            for (int i = 0; i < notes.Count; i++)
+            {
+                if (notes[i].RollId < 0 || notes[i].Slot < 0) continue;
+                List<int> g;
+                if (!byRoll.TryGetValue(notes[i].RollId, out g)) byRoll[notes[i].RollId] = g = new List<int>();
+                g.Add(i);
+            }
+            groups.AddRange(byRoll.Values);
+            foreach (Strike s in plan.Strikes)
+            {
+                var g = new List<int>();
+                foreach (int i in s.Notes) if (notes[i].RollId < 0 && notes[i].Slot >= 0) g.Add(i);
+                if (g.Count >= 2) groups.Add(g);
+            }
+            var changed = new List<List<int>>();
+            var oldSlots = new List<List<int>>();
+            foreach (List<int> g in groups)
+            {
+                if (g.Count < 2) continue;
+                bool ok = true;
+                int h = layout.Hand[notes[g[0]].Slot];
+                var used = new HashSet<int>();
+                foreach (int i in g)
+                {
+                    Note x = notes[i];
+                    if (x.Chord >= 0 || x.Round > 0 || x.IsHold || layout.Hand[x.Slot] != h || !used.Add(x.Slot)) { ok = false; break; }
+                }
+                if (!ok) continue;
+                g.Sort((a, b) => { int c = notes[a].Time.CompareTo(notes[b].Time); return c != 0 ? c : a.CompareTo(b); });
+                var slots = new List<int>();
+                foreach (int i in g) slots.Add(notes[i].Slot);
+                var sorted = new List<int>(slots);
+                sorted.Sort((a, b) => SweepRank(layout.Roles[a]).CompareTo(SweepRank(layout.Roles[b])));
+                bool same = true;
+                for (int k = 0; k < slots.Count; k++) if (slots[k] != sorted[k]) same = false;
+                if (same) continue;
+                // 타법이 검지로 정한 음은 검지 그대로 (3.0.1 사용자 규칙)
+                for (int k = 0; k < g.Count && ok; k++)
+                {
+                    int pr = notes[g[k]].Proposed;
+                    bool toldIndex = (pr >= 0 && layout.Roles[pr] == Role.Index) || notes[g[k]].Label.EndsWith("검지");
+                    if (toldIndex && layout.Roles[sorted[k]] != Role.Index) ok = false;
+                }
+                if (!ok) continue;
+                // 묶음 밖 같은 키 누름과 회복의 절반
+                var member = new HashSet<int>(g);
+                for (int k = 0; k < g.Count && ok; k++)
+                {
+                    int s = sorted[k];
+                    double t = notes[g[k]].Time, need = 0.5 * o.RecoveryOf(layout.Roles[s], layout.Hand[s]);
+                    for (int j = g[k] - 1; j >= 0 && t - notes[j].Time < need; j--)
+                        if (!member.Contains(j) && notes[j].Slot == s) { ok = false; break; }
+                    for (int j = g[k] + 1; j < notes.Count && notes[j].Time - t < need && ok; j++)
+                        if (!member.Contains(j) && notes[j].Slot == s) ok = false;
+                }
+                if (!ok) continue;
+                // 바꾼 뒤 검지부터 안 이어진 누름이 늘면 그대로 (3.0.12 사용자 규칙)
+                int before = LocalGaps(plan, layout, o, g);
+                for (int k = 0; k < g.Count; k++) notes[g[k]].Slot = sorted[k];
+                if (LocalGaps(plan, layout, o, g) > before) { for (int k = 0; k < g.Count; k++) notes[g[k]].Slot = slots[k]; continue; }
+                changed.Add(g);
+                oldSlots.Add(slots);
+            }
+            // 정확한 검사(GapPresses)로 검지부터 안 이어진 누름이 생기면 그 근처에서 바꾼 묶음을 되돌린다 (고치기 앞에는 0개)
+            for (int pass = 0; pass < 4 && changed.Count > 0; pass++)
+            {
+                List<int> gaps = GapPresses(plan, layout, o);
+                if (gaps.Count == 0) break;
+                bool any = false;
+                for (int c = changed.Count - 1; c >= 0; c--)
+                {
+                    List<int> g = changed[c];
+                    bool near = false;
+                    foreach (int f in gaps)
+                    {
+                        int hf = layout.Hand[notes[f].Slot];
+                        foreach (int i in g) if (layout.Hand[notes[i].Slot] == hf && Math.Abs(notes[i].Time - notes[f].Time) <= o.FingerSec + 0.01) { near = true; break; }
+                        if (near) break;
+                    }
+                    if (!near) continue;
+                    for (int k = 0; k < g.Count; k++) notes[g[k]].Slot = oldSlots[c][k];
+                    changed.RemoveAt(c); oldSlots.RemoveAt(c);
+                    any = true;
+                }
+                if (!any) break;
+            }
+            plan.SweepReorders += changed.Count;
+        }
+
+        // 묶음 음마다 같은 손이 앞뒤 한 손가락 간격 안에 그보다 안쪽 손가락을 다 눌렀는지 (안 이어진 누름 수, GapPresses를 묶음 근처만 간단히)
+        static int LocalGaps(Plan plan, Layout layout, FingerOptions o, List<int> g)
+        {
+            List<Note> notes = plan.Notes;
+            int miss = 0;
+            foreach (int i in g)
+            {
+                Note x = notes[i];
+                int r = (int)layout.Roles[x.Slot], h = layout.Hand[x.Slot];
+                if (r < 1 || r >= 4) continue;
+                var seen = new bool[4];
+                for (int j = i; j >= 0 && x.Time - notes[j].Time <= o.FingerSec + 1e-9; j--)
+                    if (notes[j].Slot >= 0 && layout.Hand[notes[j].Slot] == h && (int)layout.Roles[notes[j].Slot] < 4) seen[(int)layout.Roles[notes[j].Slot]] = true;
+                for (int j = i + 1; j < notes.Count && notes[j].Time - x.Time <= o.FingerSec + 1e-9; j++)
+                    if (notes[j].Slot >= 0 && layout.Hand[notes[j].Slot] == h && (int)layout.Roles[notes[j].Slot] < 4) seen[(int)layout.Roles[notes[j].Slot]] = true;
+                for (int f = 0; f < r; f++) if (!seen[f]) { miss++; break; }
+            }
+            return miss;
         }
 
         // 밖안 쓸기 누르는 차례의 자리 (와이퍼 새 바퀴 판단): 소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지 · 엄지2

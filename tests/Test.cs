@@ -2225,6 +2225,154 @@ static class Test
         }
     }
 
+    // 3.0.21: 인페르노·He He He (사용자 "인페르노 186~229 ... 230~233 4키 후 동타 ... 2동타 떼는 시각 ... He He He 255~267 ... 426~466 10키질주 ... 1201 5키동타질주")
+    static FingerOptions Opt321(bool four)
+    {
+        var o = Prod(four); o.TrembleBpm = 1300; o.TwoKeyPlan = true; o.NarrowChordSec = 0.031; o.NarrowHalfSec = 0.021;
+        return o;
+    }
+
+    static void ThreeZeroTwentyOneTests()
+    {
+        Console.WriteLine("\n[3.0.21: 반 간격 짝 동타, 롤 → 반대 손 두 음, 8분 칸 동타 주손, 32비트 4음 + 동타 = 4키, 2동타 같이 떼기, 10키 질주]");
+        Func<Plan, int, int, string> seq = (pl, a, b) => string.Join(" ", Enumerable.Range(a, b - a + 1).Select(i => (L.Hand[pl.Notes[i].Slot] == 0 ? "왼" : "오") + L.Label[pl.Notes[i].Slot]));
+        foreach (bool four in new[] { true, false })
+        {
+            var o = Opt321(four);
+            string tag = four ? " (4키기반)" : " (2키기반)";
+            // (1) 인페르노 317초: 1/24박 짝이 1/4박마다, 가운데 셋은 1/8박마다 (예전: 짝이 동타가 아니라 오른손 롤이 왼손으로 옮겨져 둘 다 왼 약지, 14.7ms 만에 같은 키)
+            var b1 = new List<double> { 0 };
+            foreach (double x in new[] { 2.0, 2.25, 2.5, 2.625, 2.75, 3.0, 3.25, 3.5 }) { b1.Add(x); b1.Add(x + 1 / 24.0); }
+            b1.Add(6);
+            var p1 = Planner.Build(AtBeats(170, b1), 1.0, false, L, o);
+            Validate(p1, b1.Count, o, "inferno pairs" + tag);
+            bool pairs = true;
+            for (int k = 0; k < 8; k++) { Note a = p1.Notes[1 + 2 * k], c = p1.Notes[2 + 2 * k]; pairs &= a.Chord >= 0 && a.Chord == c.Chord && a.Slot != c.Slot; }
+            Check(pairs, "1/24박 짝은 동타" + tag + ": " + seq(p1, 1, 16));
+            var lastAt = new Dictionary<int, double>(); double minRe = double.PositiveInfinity;
+            foreach (var e in p1.Events) if (e.Down) { double t; if (lastAt.TryGetValue(e.Slot, out t)) minRe = Math.Min(minRe, e.Time - t); lastAt[e.Slot] = e.Time; }
+            Check(minRe > 0.040, "같은 키를 40ms 안에 다시 누르지 않음" + tag + ": " + (minRe * 1000).ToString("F1") + "ms");
+
+            // (2) He He He 256~265 (253 BPM): 박 1/12박 짝 → 0.25 → 0.5 → 0.75 = 오 약중 → 오 검 → 왼 중 → 왼 검
+            // (3) He He He 1201~ : 같은 모양에 1/24박 짝 ("5키동타질주를 왼손 기반으로 하는거 고치고")
+            foreach (double pair in new[] { 1 / 12.0, 1 / 24.0 })
+            {
+                var b2 = new List<double> { 0 };
+                for (int k = 0; k < 6; k++) { double x = 2 + k; b2.Add(x); b2.Add(x + pair); b2.Add(x + 0.25); b2.Add(x + 0.5); b2.Add(x + 0.75); }
+                b2.Add(10);
+                var p2 = Planner.Build(AtBeats(253, b2), 1.0, false, L, o);
+                Validate(p2, b2.Count, o, "hehehe " + pair + tag);
+                int ok = 0; string why = "";
+                for (int k = 1; k < 4; k++)   // 끝 두 박(뒤에 이어지는 롤이 없어 박 칸 손)은 빼고
+                {
+                    int a = 1 + 5 * k;
+                    Note c0 = p2.Notes[a], c1 = p2.Notes[a + 1], t = p2.Notes[a + 2], s0 = p2.Notes[a + 3], s1 = p2.Notes[a + 4];
+                    bool roll = L.Hand[c0.Slot] == 1 && L.Hand[c1.Slot] == 1 && L.Hand[t.Slot] == 1 && L.Roles[t.Slot] == Role.Index;
+                    bool two = L.Hand[s0.Slot] == 0 && L.Hand[s1.Slot] == 0 && L.Roles[s0.Slot] == Role.Middle && L.Roles[s1.Slot] == Role.Index;
+                    if (roll && two) ok++;
+                    else if (why == "") why = "박 " + c0.Beat.ToString("F2") + ": " + seq(p2, a, a + 4) + " 역할 " + string.Join(",", Enumerable.Range(a, 5).Select(i => L.Roles[p2.Notes[i].Slot].ToString()));
+                }
+                if (four) Check(ok == 3, "박 동타+1키 = 오른손 롤, 반박·0.75 = 왼 중 → 검 (" + (pair > 0.05 ? "1/12박" : "1/24박") + " 짝)" + tag + ": " + ok + "/3 " + why + " · " + seq(p2, 6, 20));
+                Console.WriteLine("  He He He 모양 " + (pair > 0.05 ? "1/12박" : "1/24박") + tag + ": " + seq(p2, 6, 15));
+            }
+
+            // (4) 인페르노 186~229 (170 BPM): 8분 칸 동타 줄(1/24박 짝)에 엇박 동타가 드문드문 → 8분 칸 = 오른손, 엇박 = 왼손
+            var b4 = new List<double> { 0 };
+            var offAt = new HashSet<double> { 5.75, 9.25, 9.75 };
+            for (double x = 2; x <= 12; x += 0.25)
+                if (Math.Abs(x * 2 - Math.Round(x * 2)) < 1e-9 || offAt.Contains(x)) { b4.Add(x); b4.Add(x + 1 / 24.0); }
+            b4.Add(16);
+            var p4 = Planner.Build(AtBeats(170, b4), 1.0, false, L, o);
+            Validate(p4, b4.Count, o, "inferno 186" + tag);
+            int bad4 = 0;
+            for (int i = 1; i + 1 < p4.Notes.Count; i += 2)
+            {
+                Note x = p4.Notes[i];
+                bool eighth = Math.Abs(x.Beat * 2 - Math.Round(x.Beat * 2)) < 0.02;
+                if (L.Hand[x.Slot] != (eighth ? 1 : 0)) bad4++;
+            }
+            Check(bad4 == 0, "8분 칸 동타 오른손 · 엇박 동타 왼손" + tag + ": 어긋남 " + bad4 + " · " + seq(p4, 25, 40));
+
+            // (5) 인페르노 230~233: 32비트 4음 바로 뒤 동타 = 4키 (4키기반 설정: 오 중 → 오 검 → 왼 중 → 왼 검 → 오 동타)
+            if (four)
+            {
+                var b5 = new List<double> { 0, 2, 2 + 1 / 24.0 };
+                foreach (double x in new[] { 2.5, 2.625, 2.75, 2.875 }) b5.Add(x);
+                b5.Add(3); b5.Add(3 + 1 / 24.0); b5.Add(3.5); b5.Add(3.5 + 1 / 24.0); b5.Add(6);
+                var t5 = AtBeats(170, b5);
+                for (int q = 0; q < t5.Length; q++) t5[q].Bpm = 170 * 8;   // 일직선 32분 (꺾이면 트릴)
+                var p5 = Planner.Build(t5, 1.0, false, L, o);
+                Validate(p5, b5.Count, o, "four then chord");
+                string s5 = seq(p5, 3, 8);
+                bool f5 = L.Hand[p5.Notes[3].Slot] == 1 && L.Roles[p5.Notes[3].Slot] == Role.Middle && L.Roles[p5.Notes[4].Slot] == Role.Index && L.Hand[p5.Notes[4].Slot] == 1
+                    && L.Hand[p5.Notes[5].Slot] == 0 && L.Roles[p5.Notes[5].Slot] == Role.Middle && L.Hand[p5.Notes[6].Slot] == 0 && L.Roles[p5.Notes[6].Slot] == Role.Index
+                    && p5.Notes[7].Chord >= 0 && L.Hand[p5.Notes[7].Slot] == 1 && L.Hand[p5.Notes[8].Slot] == 1;
+                Check(f5 && p5.Notes[3].Label.StartsWith("32비트 4키"), "32비트 4음 + 동타 = 4키 후 오른손 동타: " + s5 + " (" + p5.Notes[3].Label + ")");
+                Console.WriteLine("  32비트 4음 + 동타: " + s5);
+            }
+
+            // (6) 2동타 떼기: 14.7ms 짝은 두 키를 같이 뗀다 (한 순간 동타는 안쪽이 길게 그대로 — 위 "2동타는 안쪽 레인이 길어야")
+            var b6 = new List<double> { 0 };
+            for (int k = 0; k < 6; k++) { b6.Add(2 + k); b6.Add(2 + k + 1 / 24.0); }
+            b6.Add(12);
+            var p6 = Planner.Build(AtBeats(170, b6), 1.0, false, L, o);
+            var upAt = new double[p6.Notes.Count];
+            foreach (var e in p6.Events) if (!e.Down) upAt[e.Note] = e.Time;
+            double worst = 0;
+            for (int k = 0; k < 6; k++) worst = Math.Max(worst, Math.Abs(upAt[1 + 2 * k] - upAt[2 + 2 * k]));
+            Check(worst < 0.0005, "엇갈린 2동타는 같이 뗌" + tag + ": 차이 최대 " + (worst * 1000).ToString("F1") + "ms");
+        }
+
+        // (7) 10키 질주 (He He He 426~466, 253 BPM): 일직선 세 칸 + U턴 두 칸이 반 박마다 → 묶음마다 손 번갈아 소 약 중 검 엄, 엄지는 둘째 꺾임
+        foreach (bool four in new[] { true, false })
+        {
+            var o = Opt321(four);
+            var tl = new List<TileData> { new TileData { EntryTime = -1, HoldLength = -1, TapsNeeded = 1, Bpm = 253 * 8, SongBpm = 253 } };
+            var bt = new List<double>();
+            for (int k = 0; k < 9; k++) { double x = 2 + 0.5 * k; foreach (double d in new[] { 0, 1 / 16.0, 1 / 8.0, 0.25, 0.375 }) bt.Add(x + d); }
+            bt.Add(8);
+            foreach (double x in bt) tl.Add(new TileData { EntryTime = x * 60 / 253, HoldLength = -1, TapsNeeded = 1, Bpm = 253 * 8, SongBpm = 253 });
+            var p7 = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Validate(p7, bt.Count, o, "ten key " + four);
+            var tens = p7.Notes.Where(x => x.Label.StartsWith("10키 질주")).ToList();
+            Role[] want = { Role.Pinky, Role.Ring, Role.Middle, Role.Index, Role.Thumb1 };
+            int good = 0, groups = 0, prevH = -1;
+            // 첫 묶음 = 2.5박 묶음의 둘째 꺾임(2.5625)에서 끝나는 [2.125 .. 2.5625]
+            int first = 2;   // 셋째 음(2.125박)부터 [2.125 .. 2.5625]
+            for (int g = 0; first >= 0 && first + 5 * g + 4 < p7.Notes.Count && g < 7; g++)
+            {
+                int a = first + 5 * g;
+                bool ok = true; int h = L.Hand[p7.Notes[a].Slot];
+                for (int r = 0; r < 5; r++) ok &= L.Hand[p7.Notes[a + r].Slot] == h && L.Roles[p7.Notes[a + r].Slot] == want[r];
+                if (ok && h != prevH) good++;
+                prevH = h; groups++;
+            }
+            Check(groups == 7 && good == 7, "10키 질주 묶음마다 손 번갈아 소약중검엄 (" + (four ? "4키기반" : "2키기반") + "): " + good + "/" + groups + " · " + (first >= 0 ? seq(p7, first, Math.Min(p7.Notes.Count - 1, first + 9)) : "없음"));
+            if (four) Console.WriteLine("  10키 질주: " + seq(p7, first, first + 9) + " (" + tens.Count + "음)");
+        }
+
+        // (8) 한 손 트릴 롤의 누르는 차례는 밖안 (He He He 65초: 12키 3음 트릴이 오 엄지2 → 엄지 → 중이던 것)
+        {
+            var o = Opt321(true);
+            var rnd = new Random(21); var tl = new List<TileData> { new TileData { EntryTime = -1, HoldLength = -1, TapsNeeded = 1, Bpm = 253, SongBpm = 253 } };
+            double x = 2;
+            for (int k = 0; k < 600; k++) { x += rnd.Next(4) == 0 ? 1 / 16.0 : 1 / 8.0; tl.Add(new TileData { EntryTime = x * 60 / 253, HoldLength = -1, TapsNeeded = 1, Bpm = 253 * (rnd.Next(3) == 0 ? 4 : 8), SongBpm = 253 }); }
+            var p8 = Planner.Build(tl.ToArray(), 1.0, false, L, o);
+            Role[] sweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb1, Role.Thumb2 };
+            int rev = 0; string firstRev = "";
+            foreach (var g in Enumerable.Range(0, p8.Notes.Count).Where(i => p8.Notes[i].RollId >= 0 && p8.Notes[i].Trill && p8.Notes[i].Label.StartsWith("트릴 3음")).GroupBy(i => p8.Notes[i].RollId))
+            {
+                var idx = g.OrderBy(i => p8.Notes[i].Time).ToList();
+                for (int k = 1; k < idx.Count; k++)
+                    if (Array.IndexOf(sweep, L.Roles[p8.Notes[idx[k]].Slot]) < Array.IndexOf(sweep, L.Roles[p8.Notes[idx[k - 1]].Slot]) && p8.Notes[idx[k]].Round == 0)
+                    { rev++; if (firstRev == "") firstRev = string.Join(" ", idx.Select(i => L.Label[p8.Notes[i].Slot] + "(" + (p8.Notes[i].Time * 1000).ToString("F0") + ")")) + " " + p8.Notes[idx[k]].Label; }
+            }
+            // 바꾸면 같은 키를 회복의 절반 안에 다시 누르게 되는 곳은 그대로 둔다 (SweepOrder) — 몇 개만
+            Check(rev <= 2, "3음 트릴 롤은 밖안 차례: 거꾸로 " + rev + " " + firstRev);
+            Console.WriteLine("  랜덤 트릴 롤 차례 거꾸로 " + rev + " · " + p8.Summary.Substring(0, Math.Min(120, p8.Summary.Length)));
+        }
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2378,6 +2526,7 @@ static class Test
         ThreeZeroSeventeenTests();
         ThreeZeroEighteenTests();
         ThreeZeroTwentyTests();
+        ThreeZeroTwentyOneTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

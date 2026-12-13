@@ -142,6 +142,15 @@ namespace TabeopMacro.Core
                 keys = triplet ? 6 : 4;
                 recF = 0.5;
             }
+            // 3.0.21: 4키기반 설정에서 32비트 4음 바로 뒤(다음 32분 칸)에 동타가 오면 4키 (사용자 인페르노 230~233 "4키 후 동타로 처리"):
+            //  주손 중 → 검, 부손 중 → 검, 그 뒤 동타. 예전엔 반 박 칸 자리라 부손 한 손이 소약중검 4키 쓸기
+            long baseStep = 0;
+            if (!o.TwoKeyRuns && beatClass == 32 && b - a + 1 == 4 && b + 1 < notes.Count && notes[b + 1].Chord >= 0
+                && !double.IsNaN(notes[b + 1].Beat) && (long)Math.Round(notes[b + 1].Beat * perBeat) == (long)Math.Round(notes[b].Beat * perBeat) + 1)
+            {
+                keys = 4;
+                baseStep = (long)Math.Round(notes[a].Beat * perBeat);
+            }
             bool escalated = false;
             // 4키는 한 손이 두 음을 치고 세 간격 뒤에 다시 (손 간격)
             while (!Feasible(Table(keys, o.Style), g, layout, o, main, recF) || (keys == 4 && 3 * g < o.HandSec - 1e-9))
@@ -166,7 +175,7 @@ namespace TabeopMacro.Core
             {
                 Note note = notes[k];
                 long step = (long)Math.Round(note.Beat * perBeat);
-                int pos = (int)(((step % cycle) + cycle) % cycle);
+                int pos = (int)((((step - baseStep) % cycle) + cycle) % cycle);
                 Motion m = motions[pos / 2];
                 int hand = m.Main ? main : 1 - main;
                 bool pairStart = pos % 2 == 0 && k + 1 <= b && !note.IsHold && !notes[k + 1].IsHold
