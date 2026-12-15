@@ -2373,6 +2373,61 @@ static class Test
         }
     }
 
+    // 3.0.24 진단 로그 곡 시계 튐: song(x) = 벽시계 x초에 곡 위치(실제 초), bufSec > 0이면 오디오 버퍼 단위로 끊겨 오른다 (dspTime처럼)
+    static SongClockWatch ClockRun(double fps, double seconds, Func<double, double> song, double bufSec)
+    {
+        var c = new SongClockWatch();
+        c.Reset();
+        int frames = (int)(seconds * fps);
+        for (int i = 0; i <= frames; i++)
+        {
+            double x = i / fps, s = song(x);
+            if (bufSec > 0) s = Math.Floor(s / bufSec) * bufSec;
+            c.Add(100 + x, s);
+        }
+        return c;
+    }
+
+    static void ThreeZeroTwentyFourTests()
+    {
+        Console.WriteLine("\n[3.0.24: 진단 로그 곡 시계 튐]");
+        double buf = 1024 / 48000.0;
+        // (1) 오디오 버퍼(21.3ms) 단위로 끊겨 오르는 곡 위치, 700fps: 튐 아님
+        var a = ClockRun(700, 6, x => x + 3, buf);
+        Check(a.Jumps == 0 && a.MaxAhead < 30 && a.MaxBehind > -30, "버퍼 단위로 오르는 곡 위치는 튐 아님: " + a.Line());
+        // (2) Shall we dance처럼 곡 위치가 0.2초 앞으로 튐 → 한 번, +200ms 안팎
+        var b = ClockRun(700, 6, x => x + 3 + (x >= 3 ? 0.2 : 0), buf);
+        Check(b.Jumps == 1 && b.MaxAhead > 175 && b.MaxAhead < 225 && Math.Abs(b.MaxAheadAt - 6.2) < 0.05, "0.2초 앞으로 튐: " + b.Line());
+        Console.WriteLine("  0.2초 튐 → " + b.Line());
+        // (3) 곡 위치가 0.12초 멈췄다가 따라잡지 않고 이어감 → 뒤 −100ms 안팎 (0.1초 창), 한 번
+        var c = ClockRun(700, 5, x => x < 2 ? x : x < 2.12 ? 2 : x - 0.12, 0);
+        Check(c.Jumps == 1 && c.MaxBehind < -90 && c.MaxBehind > -105 && c.MaxAhead < 5, "0.12초 멈춤: " + c.Line());
+        // (4) 0.1초 동안 두 배 빠르기 (몰아서 +100ms) → 한 번
+        var d = ClockRun(700, 5, x => x < 2 ? x : x < 2.1 ? 2 + 2 * (x - 2) : x + 0.1, 0);
+        Check(d.Jumps == 1 && d.MaxAhead > 90 && d.MaxAhead < 105, "0.1초 두 배 빠르기: " + d.Line());
+        // (5) 150ms 긴 프레임이어도 곡 위치가 그만큼 갔으면 튐 아님 (바로 앞 프레임은 늘 기준)
+        var e = new SongClockWatch();
+        e.Reset();
+        double t = 50;
+        for (int i = 0; i < 2000; i++) { t += i == 1000 ? 0.15 : 0.002; e.Add(t, t - 40); }
+        Check(e.Jumps == 0 && Math.Abs(e.MaxAhead) < 1 && Math.Abs(e.MaxBehind) < 1, "긴 프레임은 튐 아님: " + e.Line());
+        // (6) 150ms 긴 프레임 사이에 곡은 350ms → 앞 +200
+        var f = new SongClockWatch();
+        f.Reset();
+        t = 50;
+        double s = 10;
+        for (int i = 0; i < 2000; i++) { double dt = i == 1000 ? 0.15 : 0.002; t += dt; s += i == 1000 ? 0.35 : dt; f.Add(t, s); }
+        Check(f.Jumps == 1 && Math.Abs(f.MaxAhead - 200) < 1, "긴 프레임 사이 튐: " + f.Line());
+        // (7) 판 시작 0.2초 안 튐은 안 셈 (게임이 곡 위치를 맞추는 중)
+        var g = ClockRun(700, 3, x => x + (x >= 0.1 ? 0.3 : 0), 0);
+        Check(g.Jumps == 0 && g.MaxAhead < 1, "판 시작 0.2초는 건너뜀: " + g.Line());
+        // (8) 판 끝에 남긴 값은 다음 판 Reset에 안 지워짐, Reset은 처음부터
+        var snap = b.Snapshot();
+        b.Reset();
+        Check(snap.Jumps == 1 && snap.MaxAhead > 175 && b.Jumps == 0 && b.MaxAhead == 0 && double.IsNaN(b.MaxAheadAt), "Snapshot · Reset");
+        Check(snap.Line().StartsWith("곡 시계 튐 최대 앞 +"), "요약 글: " + snap.Line());
+    }
+
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -2527,6 +2582,7 @@ static class Test
         ThreeZeroEighteenTests();
         ThreeZeroTwentyTests();
         ThreeZeroTwentyOneTests();
+        ThreeZeroTwentyFourTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

@@ -21,6 +21,8 @@ namespace TabeopMacro.Game
     //  - 판이 끝날 때 요약 한 줄 (Player.log와 diag/판요약.txt), 죽으면 죽기 전 3초를 diag/ 파일로 (키·긴 프레임·모드 목록·하모니 패치가 겹치는 게임 함수).
     //  - 바깥 탐침 (3.0.23, tools/HookProbe.exe를 게임보다 먼저 켜 둠)이 있으면 그 파일(diag/바깥탐침.log)을 읽어 "탐침 뒤"를 다시 나눈다:
     //    게임 입력 몫(게임 비동기 입력 훅 · 바깥 탐침 뒤에 켠 프로그램) / 먼저 켠 프로그램 몫(바깥 탐침보다 먼저 켠 프로그램). 같은 QPC 시계라 키마다 맞춘다.
+    //  - 곡 시계 튐 (3.0.24, Core/SongClockWatch): 프레임마다 곡 위치가 벽시계보다 0.1초 창 안에서 얼마나 앞서거나 뒤졌는지.
+    //    사용자 "가끔 툭하고 이유없이 죽어" — 키 없이 다음 타일 전에 죽은 판(소리 쪽에서 곡 위치가 앞으로 튀면 공이 타일을 지나쳐 놓침).
     //  훅 안에서는 미리 잡아 둔 배열에 숫자만 쓴다 (할당 없음).
     internal static class Diag
     {
@@ -34,7 +36,7 @@ namespace TabeopMacro.Game
             public uint EvTick, InTick;              // 윈도우 이벤트 시각 · 이 모드 훅이 받은 시각 (GetTickCount ms)
             public float Game, Outer;                // 바깥 탐침과 맞춘 몫 (ms, -1 = 못 맞춤): 탐침 ~ 바깥 탐침 / 바깥 탐침 뒤
         }
-        struct FrameRec { public long Qpc; public double Real, Pitch; public float Dt; public int Gc; public bool Playing; }
+        struct FrameRec { public long Qpc; public double Real, Pitch; public float Dt, Step; public int Gc; public bool Playing; }   // Step = 곡 시계 튐 ms (3.0.24, NaN = 안 셈)
         static readonly KeyRec[] keys = new KeyRec[KeyCap];
         static readonly FrameRec[] frames = new FrameRec[FrameCap];
         static int keyN, frameN;
@@ -127,8 +129,9 @@ namespace TabeopMacro.Game
         static double playStartReal, lastReal;
         static int playGc0;
         static string levelName = "";
-        sealed class Pending { public string Why, Level; public long Now, Start; public double StartReal, LastReal; public bool Macro; }
+        sealed class Pending { public string Why, Level; public long Now, Start; public double StartReal, LastReal; public bool Macro; public SongClockWatch Clock; }
         static Pending pending;
+        static readonly SongClockWatch clock = new SongClockWatch();
 
         public static void Frame(bool inLevel, string state, bool paused, double real, double pitch, bool macro)
         {
@@ -137,21 +140,26 @@ namespace TabeopMacro.Game
             float dt = lastFrame == 0 ? 0 : (float)((now - lastFrame) * 1000.0 / Stopwatch.Frequency);
             lastFrame = now;
             bool playing = inLevel && !paused && (state == "PlayerControl" || state == "Countdown" || state == "Checkpoint");
-            int gc = GC.CollectionCount(0);
-            frames[frameN % FrameCap] = new FrameRec { Qpc = now, Real = real, Pitch = pitch > 0 ? pitch : 1, Dt = dt, Gc = gc, Playing = playing };
-            frameN++;
             // 판 시작 · 끝 (되감기 = 재시작도 끝)
             bool rewind = wasPlaying && playing && real < lastReal - 0.05;
+            // 곡 시계 튐: 판 안 프레임과 판이 끝난 그 프레임까지 (죽게 만든 튐이 그 프레임일 수 있음)
+            double wall = now / (double)Stopwatch.Frequency;
+            float step = float.NaN;
+            if (wasPlaying && inLevel && !rewind) { clock.Add(wall, real); step = (float)clock.LastStep; }
+            int gc = GC.CollectionCount(0);
+            frames[frameN % FrameCap] = new FrameRec { Qpc = now, Real = real, Pitch = pitch > 0 ? pitch : 1, Dt = dt, Step = step, Gc = gc, Playing = playing };
+            frameN++;
             // 판 끝 요약은 0.3초 뒤에 쓴다 (바깥 탐침이 마지막 키를 파일에 쓸 시간)
             if (pending != null && (now - pending.Now > 0.3 * Stopwatch.Frequency || (wasPlaying && (!playing || rewind)))) { Pending p = pending; pending = null; End(p); }
             if (wasPlaying && (!playing || rewind))
             {
                 string why = rewind ? "재시작" : state == "Fail" || state == "Fail2" ? "죽음" : state == "Won" ? "클리어" : paused ? "일시정지" : !inLevel ? "레벨 나감" : state;
-                pending = new Pending { Why = why, Now = now, Macro = macro, Start = playStart, StartReal = playStartReal, LastReal = lastReal, Level = levelName };
+                pending = new Pending { Why = why, Now = now, Macro = macro, Start = playStart, StartReal = playStartReal, LastReal = lastReal, Level = levelName, Clock = clock.Snapshot() };
             }
             if (playing && (!wasPlaying || rewind))
             {
                 playStart = now; playStartReal = real; playGc0 = gc;
+                clock.Reset(); clock.Add(wall, real);
                 string lp = GameBridge.LevelPath();
                 levelName = string.IsNullOrEmpty(lp) ? "?" : Path.GetFileName(Path.GetDirectoryName(lp) ?? "") + "/" + Path.GetFileName(lp);
                 KeyHook.Reinstall();   // 이 모드 훅을 맨 앞에 (손으로 칠 때도)
@@ -167,6 +175,7 @@ namespace TabeopMacro.Game
             public double MaxBefore, MaxChain, MaxPre, MaxPost, MaxFrame; public int LongFrames, Gc;
             public double MaxChainAt = double.NaN, MaxFrameAt = double.NaN;
             public int Matched, Probed; public double MaxGame, MaxOuter;
+            public SongClockWatch Clock;
         }
 
         static double Ms(long a, long b) { return (b - a) * 1000.0 / Stopwatch.Frequency; }
@@ -231,6 +240,7 @@ namespace TabeopMacro.Game
                 s.Keys, s.Hand, s.Macro, s.Blocked > 0 ? " · 막음 " + s.Blocked : "", s.MaxBefore, s.SlowBefore, s.MaxChain,
                 double.IsNaN(s.MaxChainAt) ? "" : " (곡 " + s.MaxChainAt.ToString("F2") + "초)", s.SlowChain, s.MaxPre, s.MaxPost,
                 s.MaxFrame, double.IsNaN(s.MaxFrameAt) ? "" : " (곡 " + s.MaxFrameAt.ToString("F2") + "초)", s.LongFrames, s.Gc)
+                + (s.Clock != null ? " · " + s.Clock.Line() : "")
                 + (s.Matched > 0 ? string.Format(" · 바깥 탐침과 맞춘 키 {0}/{1}: 탐침 뒤 = 게임 입력 몫 최대 {2:F1}ms + 먼저 켠 프로그램 몫 최대 {3:F1}ms", s.Matched, s.Probed, s.MaxGame, s.MaxOuter)
                     : outerState.Length > 0 ? " · " + outerState : "");
         }
@@ -296,6 +306,7 @@ namespace TabeopMacro.Game
             {
                 MatchOuter(p.Start, now);
                 Sum s = Summarize(p.Start, now);
+                s.Clock = p.Clock;
                 string line = "진단: 판 끝 (" + why + ") " + p.Level + " 곡 " + p.StartReal.ToString("F1") + "~" + p.LastReal.ToString("F1") + "초 · " + SumLine(s);
                 Main.Log(line);
                 string dir = Path.Combine(Main.ModPath, "diag");
@@ -350,6 +361,39 @@ namespace TabeopMacro.Game
             fl.Reverse();
             foreach (string l in fl) sb.AppendLine(l);
             if (fl.Count == 0) sb.AppendLine("  없음");
+            sb.AppendLine();
+            // 곡 시계 튐 (3.0.24): 0.1초 창에서 15ms 넘게 앞서거나 뒤진 프레임을 이어진 덩어리로 (곡 초 · 가장 큰 값 · 이어진 시간 · 그 사이 가장 긴 프레임)
+            sb.AppendLine("죽기 전 3초 곡 시계 튐 (곡 위치가 벽시계보다 0.1초 안에 15ms 넘게 앞섬 + / 뒤짐 −, 곡 초 · 가장 큰 ms · 이어진 ms · 그 사이 가장 긴 프레임 ms):");
+            var runs = new List<string>();
+            double rStart = double.NaN, rPeak = 0, rFrame = 0; long rQ0 = 0, rQ1 = 0;
+            for (int k = Math.Min(frameN, FrameCap); k >= 0; k--)
+            {
+                bool big = false;
+                if (k >= 1)
+                {
+                    FrameRec f = frames[(frameN - k) % FrameCap];
+                    if (f.Qpc < from) continue;
+                    if (f.Qpc > now) k = 0;   // 판 끝 뒤 프레임(요약을 0.3초 미뤄 쓰는 동안)은 안 봄
+                    else
+                    {
+                        big = !float.IsNaN(f.Step) && Math.Abs(f.Step) > 15;
+                        if (big)
+                        {
+                            if (double.IsNaN(rStart)) { rStart = f.Real; rPeak = 0; rFrame = 0; rQ0 = f.Qpc; }
+                            if (Math.Abs(f.Step) > Math.Abs(rPeak)) rPeak = f.Step;
+                            rFrame = Math.Max(rFrame, f.Dt); rQ1 = f.Qpc;
+                        }
+                    }
+                }
+                if (!big && !double.IsNaN(rStart))
+                {
+                    runs.Add(string.Format("  {0,8:F3}  {1,7:+0.0;-0.0}ms  {2,6:F0}ms  프레임 {3,4:F0}ms", rStart, rPeak, Ms(rQ0, rQ1), rFrame));
+                    rStart = double.NaN;
+                }
+                if (k == 0) break;
+            }
+            foreach (string l in runs) sb.AppendLine(l);
+            if (runs.Count == 0) sb.AppendLine("  없음");
             string file = Path.Combine(dir, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "_" + why + ".txt");
             File.WriteAllText(file, sb.ToString(), Encoding.UTF8);
             Main.Log("진단: 죽기 전 3초를 " + Path.GetFileName(file) + " (모드 폴더 diag)에 남김");

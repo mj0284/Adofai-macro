@@ -1,7 +1,7 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.23).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.24).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
 GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 요청으로 공개 — 커밋 작성자는 GitHub noreply 주소만, 파일에 PC 사용자 이름·개인 경로를 쓰지 말고 `%USERPROFILE%`로). 버전을 올리면 커밋·푸시하고 **GitHub 릴리스로도 올린다** (2026-12-08 사용자 "저장소에 릴리스로 올리는거 아니었나", 3.0.7부터).
@@ -275,6 +275,7 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
   - `Strikes.cs` 손 타격 스케줄(손속, 동시입력 오차 E), 키 배정
   - `Planner.cs` 전체 파이프라인 + 엄지·손날 단독 고치기(`FixLoneThumbs`) + 키 이벤트 + 와이퍼 떼기(`SyncReleases`)
   - `Playback.cs` 재생 시작 노트 (3.0.3): 게임의 지금 타일(행성 타일) 다음 노트부터. `Plan.TileTimes`로 그 타일이 지금 시각과 맞는지 본다
+  - `SongClockWatch.cs` 진단 로그 곡 시계 튐 (3.0.24): 곡 위치가 벽시계보다 0.1초 창 안에서 앞서거나 뒤진 ms
 - `src/Game/` — 게임 연결 (리플렉션, Harmony 없음)
   - `GameBridge.cs`(`CurrentFloor` = currFloor.seqID, `CheckpointNum` = GCS.checkpointNum),
     `Driver.cs`(매 프레임 상태·재생·오버레이, 시작 전 계획 `EnsurePlan`, 시계 고정 `UpdateClock`, 재생 시작·끝 로그)
@@ -289,6 +290,11 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
     게임 입력 몫(탐침 ~ 바깥 탐침)과 먼저 켠 프로그램 몫(바깥 탐침 뒤)으로 나눈다.
     12-13 첫 결과: 손으로 친 212판 중 24판에서 이 모드 훅 뒤 체인이 36~100ms 멈춤, 거의 다 탐침 뒤(탐침 앞 0.1~0.9ms), 그 순간 프레임은 정상(8~13ms).
     멈춘 뒤 밀린 키가 한꺼번에 들어가 너무 빠름·오버로드로 죽음 (TUFReplay 판정).
+    12-15 (탐침을 게임 시작 때 단 판): 멈춤이 모두 탐침 앞으로 옮겨졌고 TUFReplay 기록도 그 키만 멈춘 만큼 늦음 → 멈춘 훅은 게임이 켜진 뒤에 걸린 것
+    (TUFReplay 훅 앞). 사용자 "똑같은 모드로 피방가서 하면 괜찮은데 내 집 컴퓨터에서만" → PC에 켜진 프로그램 쪽.
+    3.0.24 곡 시계 튐 (`Core/SongClockWatch.cs`, 사용자 "가끔 툭하고 이유없이 죽어"): 키 없이 다음 타일 0.12초 전에 죽은 판(그 순간 체인 0.2ms, TUFReplay 곡 시계
+    불연속이 다른 판의 6배+). 프레임마다 (곡 위치 − 벽시계)를 0.1초 창으로 보고 30ms 넘게 앞서거나 뒤진 번을 판요약에, 죽은 판 파일엔 15ms 넘은 덩어리.
+    판 시작 0.2초는 건너뜀, 판이 끝난 그 프레임까지 봄. 테스트 `ThreeZeroTwentyFourTests`.
   - `LimiterWatch.cs` + `Core/LimiterFile.cs` KeyboardChatterBlocker 키 제한·채터 경고 (그 모드가 없으면 조용함)
   - `InputSender.cs` 입력 스레드 + SendInput (시작 노트 `MinNote`, 카운트다운 동안 누름 막기 `Gate`, 멈춤·늦음 기록 `PlayReport`,
     시작할 때 눌린 채 남은 키 떼기), `KeyHook.cs` 저수준 키보드 훅 (단축키 막기, 재생 중 손 키 막기, 재생마다 다시 달기)
