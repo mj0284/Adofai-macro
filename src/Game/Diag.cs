@@ -154,7 +154,9 @@ namespace TabeopMacro.Game
             if (wasPlaying && (!playing || rewind))
             {
                 string why = rewind ? "재시작" : state == "Fail" || state == "Fail2" ? "죽음" : state == "Won" ? "클리어" : paused ? "일시정지" : !inLevel ? "레벨 나감" : state;
-                pending = new Pending { Why = why, Now = now, Macro = macro, Start = playStart, StartReal = playStartReal, LastReal = lastReal, Level = levelName, Clock = clock.Snapshot() };
+                // 일시정지로 끝난 판은 곡 시계 튐을 안 쓴다 (3.0.25): Esc를 누른 그 프레임 앞뒤로 게임이 곡 위치를 0.2~0.3초 되돌려서 "뒤 −180~−310ms"가 찍혔다
+                pending = new Pending { Why = why, Now = now, Macro = macro, Start = playStart, StartReal = playStartReal, LastReal = lastReal, Level = levelName,
+                    Clock = why == "일시정지" ? null : clock.Snapshot() };
             }
             if (playing && (!wasPlaying || rewind))
             {
