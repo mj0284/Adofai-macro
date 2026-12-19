@@ -94,6 +94,8 @@ namespace TabeopMacro.Core
         public int ThumbReorders;    // 검지 앞에 붙은 엄지를 검지 뒤로 돌린 수 (3.0.14)
         public int ThumbOrderLeft;   // 같은 키 재입력·회복 때문에 검지 앞에 그대로 둔 엄지 수 (3.0.14)
         public int SweepReorders;    // 한 손 롤·타격의 누르는 차례를 밖안으로 바로잡은 묶음 수 (3.0.21)
+        public int LaneFixes;        // 레인 차례를 바로잡은 덩어리·동타·엄지 짝 수 (3.0.26)
+        public int ChatterLost, ChatterFirst = -1;   // 채터 방지 임계값 안에 같은 키를 다시 눌러 게임이 무시할 누름 수 · 첫 음 (3.0.26)
         public int PalmFixes;        // 손날 하나만 쓰던 것을 고친 음 수 (3.0.15)
         public int PalmLeft;         // 손날 하나만 쓰는데 못 고친 묶음 수 (3.0.15)
         // 16키로도 사람 손속을 못 지키는 음 (3.0.15): 손 속도 초과 타격 · 한 타격 안 재입력 · 같은 키를 회복의 절반 안에 다시
@@ -124,6 +126,9 @@ namespace TabeopMacro.Core
         // 같은 키를 다시 누를 수 있는 최소 간격 (누름→누름). 0이면 제한 없음(재입력을 2ms 안에 나눔).
         // 채터 방지 모드(KeyboardChatterBlocker)가 있으면 그 임계값 + 1ms를 넣는다.
         public double RepressSec = 0;
+        // 같은 키를 이보다 빨리 다시 누르지 않게 키를 고른다 (3.0.26): 사람 손가락으로도 어려운 40ms, 채터 방지 임계값이 더 길면 그 값 + 3ms
+        //  (키가 실제로 나가는 시각이 몇 ms 흔들린다: 쿼모도 372 → 376타일 계획 31.2ms, 기록 30.9·34.5ms)
+        public double RepressFloor { get { return Math.Max(0.040, RepressSec > 0 ? RepressSec + 0.003 : 0); } }
         // 한 순간에 같이 누르는 동타: 앞 음과 이 간격 이하로 붙은 음만 (눈으로 구분이 안 되는 초고속 동타, 예: Phantigma 5·6·10동타).
         // 그 밖의 음은 손 동작으로 묶였어도 각자 자기 타일 시각에 누른다 (사용자 규칙, 2.8.1)
         public double SimulGapSec = 0.005;

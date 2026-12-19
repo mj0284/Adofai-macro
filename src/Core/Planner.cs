@@ -45,10 +45,13 @@ namespace TabeopMacro.Core
             FixFingerGaps(plan, layout, o);                  // 손 동작의 손가락은 검지부터 빈틈없이 (사용자 규칙 3.0.12)
             ThumbAfterIndex(plan, layout, o, true);          // 검지부터 고치며 새로 생긴 검지 뒤로도 엄지를
             SweepOrder(plan, layout, o);                     // 한 손 롤·타격의 누르는 차례는 밖안 (3.0.21)
+            LaneOrder.Rechunk(plan, layout, o);              // 차례가 섞였거나 같은 키를 너무 빨리 다시 누르는 덩어리 (3.0.26)
             FixSinglePalms(plan, layout, o);                 // 엄지 차례를 돌리며 동타에 손날 하나가 끼면 다시
             // 손날 고치기가 동타 첫 음의 손날을 엄지로 바꿔 엄지가 검지 앞에 오면 한 번 더 (3.0.22, 사용자 "엄지는 항상 검지보다 나중이야")
             plan.ThumbOrderLeft = 0;
             ThumbAfterIndex(plan, layout, o, true);
+            LaneOrder.Rechunk(plan, layout, o);              // 손날·엄지를 고치며 다시 섞인 덩어리
+            LaneOrder.Finish(plan, layout, o);               // 쓸기에 낀 동타는 밖 → 안, 엄지2 → 엄지1 (3.0.26)
             plan.Events = BuildEvents(plan, layout, o);
             Summarize(plan);
             CountBeyondKeys(plan, layout, o);
@@ -56,7 +59,7 @@ namespace TabeopMacro.Core
         }
 
         // 키 제한 구간마다 그 키 수의 배치로 따로 계획하고 이어 붙인다 (3.0.18). 슬롯은 원래 배치 번호로 바꾼다
-        static readonly HashSet<string> DerivedCounts = new HashSet<string> { "Simul", "MaxStrike", "MaxRounds", "ThumbStrikes", "PalmStrikes", "BeyondCap", "BeyondRound", "BeyondRepress", "BeyondFirst" };
+        static readonly HashSet<string> DerivedCounts = new HashSet<string> { "Simul", "MaxStrike", "MaxRounds", "ThumbStrikes", "PalmStrikes", "BeyondCap", "BeyondRound", "BeyondRepress", "BeyondFirst", "ChatterLost", "ChatterFirst" };
         static Plan BuildLimited(List<Note> notes, double[] tileTimes, int[] lim, Layout full, FingerOptions o)
         {
             var merged = new Plan();
@@ -186,8 +189,10 @@ namespace TabeopMacro.Core
                 bool cap = n.Strike >= 0 && plan.Strikes[n.Strike].CapBroken;
                 bool round = n.Round > 0;
                 double half = 0.5 * o.RecoveryOf(layout.Roles[n.Slot], layout.Hand[n.Slot]);
-                bool fast = n.Press - last[n.Slot] < half - 1e-9;
+                double again = n.Press - last[n.Slot];
+                bool fast = again < half - 1e-9;
                 last[n.Slot] = n.Press;
+                if (o.RepressSec > 0 && again < o.RepressSec + 0.001) { if (plan.ChatterFirst < 0) plan.ChatterFirst = i; plan.ChatterLost++; }
                 if (cap) plan.BeyondCap++;
                 if (round) plan.BeyondRound++;
                 if (fast) plan.BeyondRepress++;
@@ -231,6 +236,7 @@ namespace TabeopMacro.Core
             if (plan.PalmFixes > 0) parts.Add("손날 하나 → 고침 " + plan.PalmFixes + (plan.PalmLeft > 0 ? " (못 고침 " + plan.PalmLeft + ")" : ""));
             if (plan.ThumbReorders > 0) parts.Add("엄지를 검지 뒤로 " + plan.ThumbReorders + (plan.ThumbOrderLeft > 0 ? " (못 바꿈 " + plan.ThumbOrderLeft + ")" : ""));
             if (plan.SweepReorders > 0) parts.Add("누르는 차례 밖안으로 " + plan.SweepReorders);
+            if (plan.LaneFixes > 0) parts.Add("레인 차례 고침 " + plan.LaneFixes);
             if (plan.ChordMoves > 0) parts.Add("쓸기 뒤 동타 반대 손 " + plan.ChordMoves + "음");
             if (plan.HighCells > 0) parts.Add("고BPM 반 박 쓸기 " + plan.HighCells + "음");
             parts.Add("최대 오차 " + plan.MaxErrorMs.ToString("0.0") + "ms");
@@ -503,6 +509,7 @@ namespace TabeopMacro.Core
             if (o.SyncRelease) SyncReleases(plan, useOf, layout, o, shot);
             ThumbLanes(notes, uses, useOf, layout);
             ThumbBeforeIndexUp(notes, uses, useOf, layout);
+            ThumbPairUp(notes, useOf, layout);
             PairChordUp(notes, useOf, layout, o, shot);
             // 각도가 아주 작은 큰 동타: 같이 누르고 같이 짧게 뗀다 (위에서 고른 음, 묶음 떼기·엄지 레인 뒤에 덮어쓴다)
             for (int k = 0; k < notes.Count; k++) if (shot[k]) useOf[k].Up = shotT[k] + ShotgunSec;
@@ -815,11 +822,9 @@ namespace TabeopMacro.Core
 
         // 엄지는 검지 뒤에 누른다 (3.0.14, 사용자 "엄지는 검지이후에 쳐서 검지보다 빨리 떼게 해줘"): 한 손 동작 안에서 엄지(엄지2) 누름이
         //  같은 타격·롤·짝의 검지 누름보다 먼저면(16키 쓸기 … 중 → 엄지2 → 엄지 → 검, 폭타 5음 … 중 → 엄지 → 검, 큰 동타의 엄지) 그 엄지부터 검지까지의
-        //  자리에서 엄지만 빼서 검지 뒤로 (손가락·손날 차례는 그대로, 엄지는 안쪽 엄지부터: … 중 → 검 → 엄지 → 엄지2). 키 묶음은 그대로, 누르는 차례만.
+        //  자리에서 엄지만 빼서 검지 뒤로 (손가락·손날 차례는 그대로, 엄지 둘은 엄지2부터: … 중 → 검 → 엄지2 → 엄지, 3.0.26). 키 묶음은 그대로, 누르는 차례만.
         //  같은 타격·롤·짝 안에서만 옮겨서 엄지가 손가락 없는 동작에 혼자 남지 않는다. 같은 순간(동타) 안은 Lead가 검지 먼저.
         //  차례를 돌린 뒤 새로 혼자가 된 엄지·손날(두 번 모두)이나 새로 검지부터 안 이어진 누름(마지막 번)이 생기면 그 둘레의 돌리기를 되돌린다
-        const double ThumbRepressFloor = 0.020;
-
         static void ThumbAfterIndex(Plan plan, Layout layout, FingerOptions o, bool final)
         {
             HashSet<int> lone0 = LoneThumbSet(plan, layout);
@@ -854,7 +859,7 @@ namespace TabeopMacro.Core
         }
 
         // 손가락(검·중·약·소)과 같은 손 같은 타격·롤·짝이 하나도 없는 엄지·손날 음 (tools/Sim.cs "혼자 눌린 엄지·손날"과 같은 기준)
-        static HashSet<int> LoneThumbSet(Plan plan, Layout layout)
+        internal static HashSet<int> LoneThumbSet(Plan plan, Layout layout)
         {
             List<Note> notes = plan.Notes;
             var fingerIn = new HashSet<long>();
@@ -919,7 +924,7 @@ namespace TabeopMacro.Core
                         if (!seen.Add(n.Slot) || n.Round > 0 || (n.Strike >= 0 && plan.Strikes[n.Strike].Rounds > 1)) again = true;
                     }
                     if (again) { if (final) plan.ThumbOrderLeft += LeftThumbs(plan, layout, seq, first, q); continue; }
-                    // 자리 first..q: [손가락·손날(차례 그대로), 검지, 엄지들(안쪽 엄지부터)]
+                    // 자리 first..q: [손가락·손날(차례 그대로), 검지, 엄지들(엄지2부터)]
                     var keys = new List<int>();
                     var labels = new List<string>();
                     var thumbs = new List<int>();
@@ -934,9 +939,9 @@ namespace TabeopMacro.Core
                     labels.Add(ix.Label);
                     var order = new List<int>();
                     for (int k = 0; k < thumbs.Count; k++) order.Add(k);
-                    order.Sort((x, y) => { int c = ((int)layout.Roles[thumbs[x]]).CompareTo((int)layout.Roles[thumbs[y]]); return c != 0 ? c : x.CompareTo(y); });
+                    order.Sort((x, y) => { int c = ((int)layout.Roles[thumbs[y]]).CompareTo((int)layout.Roles[thumbs[x]]); return c != 0 ? c : x.CompareTo(y); });
                     foreach (int k in order) { keys.Add(thumbs[k]); labels.Add(thumbLabels[k]); }
-                    // 옮긴 키가 같은 키의 앞뒤 누름에 ThumbRepressFloor(20ms)보다 더 붙으면 그대로 둔다 (3.0.22: 예전엔 회복의 절반 —
+                    // 옮긴 키가 같은 키의 앞뒤 누름에 RepressFloor(40ms, 3.0.26 채터 방지. 3.0.22는 20ms)보다 더 붙으면 그대로 둔다 (그 전엔 회복의 절반 —
                     //  사용자 "엄지는 항상 검지보다 나중이야 … 게임에서 못받을 위험은 아마 없을텐데", CROWN 촘촘한 동타·16키 폭타에 15곳 남았다.
                     //  인페르노 3.0.20 죽음은 같은 키 14.7ms라 그보다 붙는 곳만 막는다)
                     var block = new HashSet<int>();
@@ -946,7 +951,7 @@ namespace TabeopMacro.Core
                     {
                         int at = seq[first + k], slot = keys[k];
                         if (notes[at].Slot == slot) continue;
-                        double half = ThumbRepressFloor;
+                        double half = o.RepressFloor;
                         double tNew = notes[at].Time, tOld = double.NaN;
                         foreach (int j in block) if (notes[j].Slot == slot) tOld = notes[j].Time;
                         for (int j = 0; j < notes.Count && !tooClose; j++)
@@ -1001,17 +1006,41 @@ namespace TabeopMacro.Core
                 Use best = null;
                 foreach (Use w in uses[ix])
                     if (w.Down <= u.Down + 1e-6 && u.Down - w.Down <= ThumbRefSec && w.Up > u.Down && (best == null || w.Down > best.Down)) best = w;
-                if (best == null || u.Up <= best.Up - ThumbLeadUp) continue;
+                if (best == null || u.Up <= EffUp(best) - ThumbLeadUp) continue;
                 // 묶음 안 엄지는 같은 묶음 검지만 본다 (다른 묶음 검지가 곧 떼지면 엄지가 점처럼 짧아진다)
                 if (notes[i].Sync >= 0 && notes[best.Note].Sync != notes[i].Sync) continue;
-                double up = best.Up - ThumbLeadUp;
+                double up = EffUp(best) - ThumbLeadUp;
                 if (up < u.Down + ThumbMinLane || up >= u.Up) continue;
                 u.Up = up;
                 u.FixedUp = true;
             }
         }
 
-        // 한 손 롤(같은 RollId)·한 타격(동타 아닌 음들)의 누르는 차례를 밖안(소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지 · 엄지2)으로 (3.0.21, 사용자
+        // 실제로 떼는 시각: 같은 키를 곧 다시 누르면 간격의 1/4(최대 10ms) 먼저 뗀다 (BuildEvents와 같게, 3.0.26)
+        static double EffUp(Use u) { return Math.Min(u.Up, u.NextDown - Math.Max(0.0003, Math.Min(0.010, (u.NextDown - u.Down) * 0.25))); }
+
+        // 엄지2 → 엄지1로 누르고 엄지1부터 뗀다 (3.0.26): 같은 손에서 45ms 안에 이어 누른 엄지1이 엄지2보다 늦게까지 남지 않게
+        static void ThumbPairUp(List<Note> notes, Use[] useOf, Layout layout)
+        {
+            var last = new Use[2];
+            for (int i = 0; i < notes.Count; i++)
+            {
+                Use u = useOf[i];
+                if (u == null || u.Hold || !u.Single) continue;
+                Role r = layout.Roles[u.Slot];
+                int h = layout.Hand[u.Slot];
+                if (r == Role.Thumb2) { last[h] = u; continue; }
+                if (r != Role.Thumb1 || last[h] == null) continue;
+                Use w = last[h];
+                if (u.Down <= w.Down || u.Down - w.Down > 0.045 || w.Up <= u.Down) continue;
+                double up = EffUp(w) - 0.002;
+                if (u.Up <= up || up < u.Down + 0.008) continue;
+                u.Up = up;
+                u.FixedUp = true;
+            }
+        }
+
+        // 한 손 롤(같은 RollId)·한 타격(동타 아닌 음들)의 누르는 차례를 밖안(소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지2 · 엄지)으로 (3.0.21, 사용자
         //  "12키 질주나 16키 5키 동타질주같은거 ... 레인일부가 누르는 순서나 떼는 시각 아니면 아예 키자체가 반대로 된거 처럼 레인이 나와").
         //  같은 키들을 음 차례대로 다시 나눌 뿐이라 쓰는 키는 그대로. 동타가 낀 묶음(동타는 안 → 밖, 3.0.8)·재입력·홀드는 그대로,
         //  바꾸면 그 키가 묶음 밖 같은 키 누름과 회복의 절반 안으로 붙으면 그대로.
@@ -1130,10 +1159,10 @@ namespace TabeopMacro.Core
             return miss;
         }
 
-        // 밖안 쓸기 누르는 차례의 자리 (와이퍼 새 바퀴 판단): 소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지 · 엄지2
-        //  (Fingering.Sweep8에서 엄지를 검지 뒤로, 3.0.14 ThumbAfterIndex)
-        static readonly Role[] PressSweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb1, Role.Thumb2 };
-        static int SweepRank(Role r)
+        // 밖안 쓸기 누르는 차례의 자리 (와이퍼 새 바퀴 판단): 소 · 손날2 · 약 · 손날1 · 중 · 검 · 엄지2 · 엄지
+        //  (Fingering.Sweep8에서 엄지를 검지 뒤로, 3.0.14 ThumbAfterIndex. 3.0.26 엄지 둘은 엄지2 먼저: 사용자 "엄지랑 레인이 반대로", 지퍼도 그렇다)
+        static readonly Role[] PressSweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb2, Role.Thumb1 };
+        internal static int SweepRank(Role r)
         {
             int i = Array.IndexOf(PressSweep, r);
             return i < 0 ? 0 : i;

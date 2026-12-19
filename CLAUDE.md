@@ -1,7 +1,7 @@
 # TabeopMacro (타법 매크로) — Claude Code 작업 메모
 
 얼불춤(A Dance of Fire and Ice) UMM 모드. 레벨 타일을 읽어 사람 타법(16키까지)으로 키 입력 계획을 세우고,
-SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.25).
+SendInput으로 진짜 키를 보낸다. 현재 버전은 `Info.json` 참고 (3.0.26).
 
 사용자와는 한국어, 적당히 편한 반말로 이야기한다. 사용자는 직접 게임에서 돌려 보고 결과를 알려 준다.
 GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 요청으로 공개 — 커밋 작성자는 GitHub noreply 주소만, 파일에 PC 사용자 이름·개인 경로를 쓰지 말고 `%USERPROFILE%`로). 버전을 올리면 커밋·푸시하고 **GitHub 릴리스로도 올린다** (2026-12-08 사용자 "저장소에 릴리스로 올리는거 아니었나", 3.0.7부터).
@@ -100,6 +100,14 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
 - **엇갈린 2동타는 같이 뗀다** (3.0.21, 사용자 "2동타처리할떄 떼는 시각 같은거도 고치고"): 한 손 손가락 2동타의 두 음이 5ms 넘게 엇갈리면 늦은 쪽(안쪽) 시각에
   같이 (`Planner.PairChordUp`). 안 → 밖으로 누르니 안쪽 레인이 누른 간격만큼 길다 (3.0.8 "안이 길고 밖이 짧게"와 같이 감). 한 순간 동타(5ms 안)는
   예전처럼 안쪽 1.35배 · 바깥 0.75배.
+- **엄지 둘은 엄지2 → 엄지1** (3.0.26, 사용자 "12키때 엄지랑 중약+소검 동타때 중약레인이랑 16키때 엄지랑 레인이 반대로 되어있어"): 검지 뒤에 엄지2 → 엄지1로 누르고
+  엄지1 → 엄지2 → 검지로 뗀다 (`Planner.PressSweep`, `ThumbPairUp`; 3.0.14~3.0.25는 엄지1 먼저). 지퍼 세 영상 모두 엄지2 먼저(CROWN 44:3). 아래·위 글에 남은
+  "엄지 → 엄지2" 차례는 이 규칙으로 읽는다. **한 손 쓸기에 낀 동타는 밖 → 안** (중약 → 검엄 = 약 → 중 → 검 → 엄, `LaneOrder.Finish`, 지퍼 약지 먼저 500:9) —
+  3.0.11의 "동타 안은 안쪽 먼저(중 → 약)"는 뺐다. 따로 떨어진 동타는 3.0.8대로 안 → 밖.
+- **같은 키는 40ms(채터 방지 값 + 3ms가 더 길면 그 값) 안에 다시 안 누른다** (3.0.26, `FingerOptions.RepressFloor`, `LaneOrder.Rechunk`): 차례가 섞였거나 너무 빨리
+  다시 누르는 한 손 덩어리는 그 손 키 조합을 다 견줘(비용: 재입력 · 차례 · 검지부터 · 손날 둘 · 엄지는 손가락이 모자랄 때) 밖안으로 다시 고른다.
+  쿼모도 372 → 376타일 왼 검지 31ms를 Quartz 채터 방지(40ms)가 버려 384타일에서 늘 죽었다. 사용자에게 손속 1300(46ms)이면 채터 방지 20~25ms를 권함.
+  검지부터 규칙이 깨지면 되돌려서 몇 곳은 남는다 → `Plan.ChatterLost`, `Driver`가 경고.
 - **10키 질주** (3.0.21, 사용자 He He He 426~466 "엄지포함 10키질주고 엄지는 꺾이는 부분마다"): 일직선 세 칸 + U턴 두 칸(꺾이는 타일 둘)이 5음마다
   되풀이되는 홑음 줄(3묶음 넘게, 4음 길이 중앙값이 한 손가락 회복보다 짧아 4키로는 못 치는 빠르기)은 묶음마다 손을 번갈아 소 → 약 → 중 → 검(첫 꺾임) → 엄(둘째 꺾임), 뒤에 붙은 일직선 1~3음은 다음 손 검지부터 밖안
   (`Fingering.FindTenKeyRuns/AssignTenKey`). 질주·트릴·비트 짝보다 먼저, 폭타와 겹치면 절반 넘게 겹친 쪽으로.
@@ -267,6 +275,7 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
 - `src/Core/` — 게임과 무관한 순수 계획 로직 (테스트·시뮬레이션이 이것만 컴파일)
   - `Model.cs` TileData/Note/Strike/Plan/FingerOptions(손속, `FourKeyBpm`, 회복·누름 배수). `RollStyle`은 `OutIn` 하나
   - `KeyNames.cs` 키 이름↔VK, `Layout`(역할: 검지·중지·약지·소지·엄지1·2·손날1·2 = 우선순위 순), `Layout.Parse`(빈 칸은 `-`)
+  - `LaneOrder.cs` 레인 차례 (3.0.26): 섞인 한 손 덩어리 다시 고르기(`Rechunk`), 쓸기 안 동타 밖 → 안 · 엄지2 → 엄지1(`Finish`)
   - `PressBuilder.cs` 타일 → 입력(미드스핀, 홀드는 다음 타일에서 뗌, 다중탭, 박자 위치, 공이 도는 각도 `Note.Angle`)
   - `Fingering.cs` 동타 묶기, 2키기반 / 4키기반 구간(`FourKeySpots`, 타일 BPM 기준) / 4구간 흐름(`Zone`, `TailSize`, `GroupShape`, `PosShape`),
     일직선 질주(`FindBursts`) / 각도 트릴(`FindTrills`), 16키 쓸기(`Sweep8`), 사람 손 밖 빠르기(`FastZone`, 한 손 롤로),
@@ -297,7 +306,7 @@ GitHub 저장소: `mj0284/Adofai-macro` (**공개**, main. 2026-12-08 사용자 
     판 시작 0.2초는 건너뜀, 판이 끝난 그 프레임까지 봄. 테스트 `ThreeZeroTwentyFourTests`.
     3.0.25: 일시정지로 끝난 판은 안 적음 (Esc 순간 게임이 곡 위치를 0.2~0.3초 되돌려 "뒤 −180~−310ms"가 찍혔다).
     12-15 게임 뒤에 켜지던 녹화 프로그램을 끄고 게임을 다시 켜도 키 멈춤 그대로(9.6분 13번, 모두 탐침 앞) → 남은 후보: TUFReplay 훅 스레드 자신, 게임 뒤에 뜬 스팀 오버레이.
-  - `LimiterWatch.cs` + `Core/LimiterFile.cs` KeyboardChatterBlocker 키 제한·채터 경고 (그 모드가 없으면 조용함)
+  - `LimiterWatch.cs` + `Core/LimiterFile.cs` KeyboardChatterBlocker 키 제한·채터 경고 (그 모드가 없으면 조용함), 3.0.26부터 Quartz `UserData/ChatterBlocker.json`(+ `Features.json` 스위치)도
   - `InputSender.cs` 입력 스레드 + SendInput (시작 노트 `MinNote`, 카운트다운 동안 누름 막기 `Gate`, 멈춤·늦음 기록 `PlayReport`,
     시작할 때 눌린 채 남은 키 떼기), `KeyHook.cs` 저수준 키보드 훅 (단축키 막기, 재생 중 손 키 막기, 재생마다 다시 달기)
 - `src/Main.cs` UMM 설정 창, `src/Settings.cs` Settings.txt (Version 5: 키 배치 · `Base` · 표시 · 단축키 막기만)
@@ -321,7 +330,7 @@ Bash 도구로 Python을 돌릴 때 소스 안 `\\`가 `\` 하나로 줄어드�
 맵 시뮬레이션 (윈도우):
 ```
 build\Parse.exe 레벨\main.adofai tiles.csv
-set SETTINGS=Settings.txt 경로 & build\Sim.exe tiles.csv events.csv 450 700     (BASE=4 / BASE=2 로 기반 바꿔 보기)
+set SETTINGS=Settings.txt 경로 & build\Sim.exe tiles.csv events.csv 450 700     (BASE=4 / BASE=2 로 기반, CHATTER=ms 로 채터 방지 바꿔 보기)
 ```
 Parse는 느슨한 JSON으로 읽는다(3.0.9: 값마다 줄이 나뉜 파일·옛 pathData 형식도). 아는 이벤트: Twirl, SetSpeed(angleOffset 포함, 그 각도에서 BPM이 바뀜),
 Pause, Hold, AutoPlayTiles, MultiPlanet(세 행성 = 한 타일 60° 덜 돈다, 기록으로 확인 못 함), 미드스핀(999). FreeRoam은 모름 (Fallen Symphony 하나).
@@ -343,6 +352,7 @@ events.csv: 머리줄 `이름|…;손|…;VK|…`, 줄마다 시각·슬롯·누
   이 모드 훅 뒤의 키보드 훅이 멈춰 게임이 키를 늦게 받음. TUFReplay 기록 시각도 그만큼 늦어서 멈춘 곳은 TUFReplay 훅 앞(이 모드 훅과 TUFReplay 훅 사이 또는
   TUFReplay 자신)으로 보인다. 다른 프로그램들은 게임보다 먼저 켜져 훅 순서가 더 뒤. 사용자에게 TUFReplay를 잠깐 끄고 돌려 보라고 함 (결과 대기).
   인페르노 3003 판 하나만 매크로 탓(같은 키 14.7ms 재입력, 3.0.21에서 고침).
+- **매크로가 늘 같은 타일에서 죽으면 같은 키 재입력부터 본다** (3.0.26 쿼모도): Quartz 채터 방지 값과 그 앞 같은 키 간격을 `tools/tufreplay.py check`로.
 - **"N타일에서 죽는다"는 신고는 먼저 키 제한부터 의심한다.** 게임 로그 `[TabeopMacro] 계획 생성:` 줄
   (`%USERPROFILE%\AppData\LocalLow\7th Beat Games\A Dance of Fire and Ice\Player.log`)과 `Sim.exe`(`SETTINGS`, `LIMITER`)로 확인.
 - Ctrl·Shift가 배치에 있으면 `KeyHook`이 레벨 안에서 그 키를 윈도우에 넘기지 않는다(게임 훅에는 먼저 넘김). 게임이 실제로 받는지는 아직 사용자 확인 전.

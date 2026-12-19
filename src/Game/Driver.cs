@@ -225,10 +225,13 @@ namespace TabeopMacro.Game
                 }
                 // 채터 방지 모드가 같은 키의 빠른 재입력을 버리면 그 입력이 빠진다
                 ChatterWarning = "";
-                if (LimiterWatch.ChatterMs > 0 && plan.MinRepressMs < LimiterWatch.ChatterMs)
+                if (chatter > 0) Main.Log("채터 방지 " + LimiterWatch.ChatterName + " " + chatter + "ms에 맞춰 같은 키 재입력을 피함 (남은 곳 " + plan.ChatterLost + "개)");
+                if (plan.ChatterLost > 0)
                 {
-                    ChatterWarning = "같은 키를 " + plan.MinRepressMs.ToString("0.0") + "ms 만에 다시 누르는 곳이 있음. KeyboardChatterBlocker 채터 임계값("
-                        + LimiterWatch.ChatterMs + "ms)보다 짧아서 그 입력이 무시됨";
+                    Note c = plan.ChatterFirst >= 0 ? plan.Notes[plan.ChatterFirst] : null;
+                    ChatterWarning = LimiterWatch.ChatterName + " 채터 방지(" + chatter + "ms)에 걸려 무시될 입력 " + plan.ChatterLost + "개"
+                        + (c != null ? " (처음: 타일 " + c.Tile + ", " + TimeSpan.FromSeconds(c.Time).ToString(@"m\:ss\.fff") + ")" : "")
+                        + " · 그 자리에서 죽을 수 있음. 채터 방지 값을 낮추거나 끌 것";
                     Main.Log("⚠ " + ChatterWarning);
                 }
                 if (LimiterWatch.Warning.Length > 0) Main.Log("⚠ " + LimiterWatch.Warning);

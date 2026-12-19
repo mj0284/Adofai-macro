@@ -46,6 +46,19 @@ namespace TabeopMacro.Core
             return f;
         }
 
+        // Quartz 모드의 채터 방지 (3.0.26): UserData/ChatterBlocker.json {"Enabled", "ThresholdMs"}, 기능 스위치는 Features.json "chatterblocker".
+        //  같은 키를 임계값(ms) 안에 다시 누르면 게임이 못 받는다. 꺼져 있으면 0
+        public static int QuartzChatterMs(string chatterJson, string featuresJson)
+        {
+            if (string.IsNullOrEmpty(chatterJson)) return 0;
+            if (Regex.IsMatch(chatterJson, "\"Enabled\"\\s*:\\s*false", RegexOptions.IgnoreCase)) return 0;
+            if (!string.IsNullOrEmpty(featuresJson) && Regex.IsMatch(featuresJson, "\"chatterblocker\"\\s*:\\s*false", RegexOptions.IgnoreCase)) return 0;
+            Match m = Regex.Match(chatterJson, "\"ThresholdMs\"\\s*:\\s*([0-9.]+)", RegexOptions.IgnoreCase);
+            double v;
+            if (!m.Success || !double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return 0;
+            return v > 0 && v < 1000 ? (int)Math.Ceiling(v) : 0;
+        }
+
         // 배치에서 허용 목록에 없는 키의 이름들 (없으면 빈 목록)
         public List<string> Missing(Layout layout)
         {

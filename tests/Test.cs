@@ -312,9 +312,9 @@ static class Test
             if (m == 2 && c.Item2 < 0.1)
             {
                 Check(Enumerable.Range(0, roles.Count).All(i => roles[i] == (i % 2 == 0 ? "MR" : "IT")), c.Item3 + ": 중약 → 검엄 차례여야 함 " + string.Join(",", roles));
-                // 안쪽 먼저: 중 → 약, 검 → 엄
+                // 한 손 쓸기 안의 동타는 밖 → 안: 약 → 중 → 검 → 엄 (3.0.26 사용자 "중약 … 동타때 중약레인 … 반대로")
                 var first = p.Strikes.Select(s => L.Roles[p.Notes[s.Notes.OrderBy(i => p.Notes[i].Press).ThenBy(i => i).First()].Slot]).ToList();
-                Check(Enumerable.Range(0, first.Count).All(i => first[i] == (i % 2 == 0 ? Role.Middle : Role.Index)), c.Item3 + ": 중약은 중지부터, 검엄은 검지부터 " + string.Join(",", first));
+                Check(Enumerable.Range(0, first.Count).All(i => first[i] == (i % 2 == 0 ? Role.Ring : Role.Index)), c.Item3 + ": 중약은 약지부터, 검엄은 검지부터 " + string.Join(",", first));
             }
             Console.WriteLine("  " + c.Item3 + ": " + Motions(p, 0, 6) + "   (" + p.Notes[m * 3].Label + ")");
         }
@@ -1246,7 +1246,7 @@ static class Test
             b2.Add(9);
             var p2 = build(b2, 126.5);
             Validate(p2, b2.Count, o, "barrageTripK8");
-            chunks(p2, "폭타 셋잇단 + 8096 줄 (K 8)", 1, 6, 8, new[] { "\\ BS = P , .", "Tab 1 2 E Spc C" });
+            chunks(p2, "폭타 셋잇단 + 8096 줄 (K 8)", 1, 6, 8, new[] { "\\ BS = P . ,", "Tab 1 2 E C Spc" });
         }
         // 4. 5음 묶음 (14.8·14.8·29.6·29.6·29.6, 1/4박 5음) + 가까운 8096 줄: 5음씩 소약중엄검 10키 (지퍼 145초)
         {
@@ -1266,7 +1266,7 @@ static class Test
             beats.Add(8);
             var p = build(beats, 300);
             Validate(p, beats.Count, o, "barrage4800");
-            chunks(p, "폭타 300 BPM 1/16박 (12.5ms)", 1, 8, 8, new[] { "\\ Del BS Ent = P , .", "Tab Z 1 A 2 E Spc C" });
+            chunks(p, "폭타 300 BPM 1/16박 (12.5ms)", 1, 8, 8, new[] { "\\ Del BS Ent = P . ,", "Tab Z 1 A 2 E C Spc" });
         }
         // 5. 레인: 폭타 음은 누름 50ms 이하(와이퍼 바깥 키 빼고 안쪽 키), 엄지·손날 혼자 안 눌림
         {
@@ -1504,7 +1504,7 @@ static class Test
         }
 
         // 3. 16키 쓸기: 한 손이 소 → 손날2 → 약 → 손날1 → 중 → 엄지2 → 엄지 → 검을 다 쓸고 반대 손 (고수 영상).
-        //    3.0.14: 엄지는 검지 뒤에 (사용자 "엄지는 검지이후에 쳐서 검지보다 빨리 떼게") → … 중 → 검 → 엄지 → 엄지2
+        //    3.0.14: 엄지는 검지 뒤에 (사용자 "엄지는 검지이후에 쳐서 검지보다 빨리 떼게") → … 중 → 검 → 엄지2 → 엄지 (3.0.26: 엄지 둘은 엄지2부터)
         //    3.0.7: 1/8박에 8음 드는 폭타(지퍼 Hello (BPM) 2024 8096 BPM)가 그 모양: 덩어리 8음 = 한 손 8키 쓸기, 손을 번갈아
         {
             var o = Prod(false);
@@ -1514,7 +1514,7 @@ static class Test
             var p = Planner.Build(AtBeats(126.5, beats), 1.0, false, L, o);
             Validate(p, beats.Count, o, "sweep16");
             string got = string.Join(" | ", Enumerable.Range(0, 4).Select(b => string.Join(" ", Enumerable.Range(1 + b * 8, 8).Select(i => L.Label[p.Notes[i].Slot]))));
-            Check(got == "\\ Del BS Ent = P , . | Tab Z 1 A 2 E Spc C | \\ Del BS Ent = P , . | Tab Z 1 A 2 E Spc C", "16키 쓸기 " + got);
+            Check(got == "\\ Del BS Ent = P . , | Tab Z 1 A 2 E C Spc | \\ Del BS Ent = P . , | Tab Z 1 A 2 E C Spc", "16키 쓸기 " + got);
             Console.WriteLine("  16키 쓸기: " + got);
         }
 
@@ -1570,7 +1570,7 @@ static class Test
         }
 
         // 3.0.11 사용자 "동타 여러개 처리하는 타법 중약+검엄의 누르는 순서는 오른손 중약 검엄 왼손 중약 검엄 이 순서야":
-        //  빠른 2동타 줄은 손마다 두 동타씩 오 중약 → 오 검엄 → 왼 중약 → 왼 검엄, 동타 안은 안쪽 먼저 (중 → 약, 검 → 엄).
+        //  빠른 2동타 줄은 손마다 두 동타씩 오 중약 → 오 검엄 → 왼 중약 → 왼 검엄, 동타 안은 쓸기처럼 약 → 중, 검 → 엄 (3.0.26, 예전엔 중 → 약).
         //  16분 칸 줄은 예전처럼 박 칸 짝(오 0.75·박, 왼 0.25·반박)인데 동타 안 차례만 안쪽 먼저
         {
             var o = Prod(true);
@@ -1583,9 +1583,9 @@ static class Test
             Validate(p8, b8.Count, o, "pairs8");
             var cs = p8.Strikes.Where(s => s.Notes.Count == 2).ToList();
             bool okH = cs.Count == 12 && Enumerable.Range(0, cs.Count).All(i => cs[i].Hand == ((i / 2) % 2 == 0 ? 1 : 0));
-            bool okS = cs.Count == 12 && Enumerable.Range(0, cs.Count).All(i => rolesOf(p8, cs[i]) == (i % 2 == 0 ? "MR" : "IT") && firstRole(p8, cs[i]) == (i % 2 == 0 ? Role.Middle : Role.Index));
+            bool okS = cs.Count == 12 && Enumerable.Range(0, cs.Count).All(i => rolesOf(p8, cs[i]) == (i % 2 == 0 ? "MR" : "IT") && firstRole(p8, cs[i]) == (i % 2 == 0 ? Role.Ring : Role.Index));
             Check(okH, "빠른 2동타 줄(8분 60ms)은 오 오 왼 왼: " + Motions(p8, 1, 8));
-            Check(okS, "빠른 2동타 줄은 중약(중지부터) → 검엄(검지부터): " + Motions(p8, 1, 8));
+            Check(okS, "빠른 2동타 줄은 중약(약지부터) → 검엄(검지부터): " + Motions(p8, 1, 8));
             // 16분 2동타 줄, 곡 260 BPM (58ms): 박 칸 짝 그대로, 동타 안은 안쪽 먼저
             var b16 = new List<double>();
             for (int k = 0; k < 16; k++) { b16.Add(k * 0.25); b16.Add(k * 0.25 + 0.004); }
@@ -1593,9 +1593,9 @@ static class Test
             Validate(p16, b16.Count, o, "pairs16");
             var c16 = p16.Strikes.Where(s => s.Notes.Count == 2 && p16.Notes[s.Notes[0]].Beat >= 0.7).ToList();
             bool win = c16.All(s => Fingering.BeatWindowHand(p16.Notes[s.Notes[0]].Beat, 1) == s.Hand);
-            bool inner = c16.All(s => { string r = rolesOf(p16, s); Role f = firstRole(p16, s); return (r == "MR" && f == Role.Middle) || (r == "IT" && f == Role.Index) || (r == "IM" && f == Role.Index); });
+            bool inner = c16.All(s => { string r = rolesOf(p16, s); Role f = firstRole(p16, s); return (r == "MR" && f == Role.Ring) || (r == "IT" && f == Role.Index) || (r == "IM" && f == Role.Index); });
             Check(win, "16분 2동타 줄은 박 칸 짝 (오 0.75·박, 왼 0.25·반박): " + Motions(p16, 0, 8));
-            Check(inner, "16분 2동타 짝도 동타 안은 안쪽 먼저 (중 → 약, 검 → 엄): " + Motions(p16, 0, 8));
+            Check(inner, "16분 2동타 짝도 한 손 쓸기 차례 (약 → 중 → 검 → 엄): " + Motions(p16, 0, 8));
             Console.WriteLine("  동타 여러개: 8분 " + Motions(p8, 1, 8) + " / 16분 " + Motions(p16, 3, 8));
         }
 
@@ -2358,7 +2358,7 @@ static class Test
             double x = 2;
             for (int k = 0; k < 600; k++) { x += rnd.Next(4) == 0 ? 1 / 16.0 : 1 / 8.0; tl.Add(new TileData { EntryTime = x * 60 / 253, HoldLength = -1, TapsNeeded = 1, Bpm = 253 * (rnd.Next(3) == 0 ? 4 : 8), SongBpm = 253 }); }
             var p8 = Planner.Build(tl.ToArray(), 1.0, false, L, o);
-            Role[] sweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb1, Role.Thumb2 };
+            Role[] sweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb2, Role.Thumb1 };
             int rev = 0; string firstRev = "";
             foreach (var g in Enumerable.Range(0, p8.Notes.Count).Where(i => p8.Notes[i].RollId >= 0 && p8.Notes[i].Trill && p8.Notes[i].Label.StartsWith("트릴 3음")).GroupBy(i => p8.Notes[i].RollId))
             {
@@ -2371,6 +2371,79 @@ static class Test
             Check(rev <= 2, "3음 트릴 롤은 밖안 차례: 거꾸로 " + rev + " " + firstRev);
             Console.WriteLine("  랜덤 트릴 롤 차례 거꾸로 " + rev + " · " + p8.Summary.Substring(0, Math.Min(120, p8.Summary.Length)));
         }
+    }
+
+    // 3.0.26: 레인 차례 (엄지2 → 엄지, 쓸기 안 중약은 약지부터) · 채터 방지에 걸리는 재입력 · Quartz 채터 방지 읽기
+    static void ThreeZeroTwentySixTests()
+    {
+        Console.WriteLine("\n[3.0.26: 레인 차례 · 채터 방지에 걸리는 재입력]");
+        Role[] sweep = { Role.Pinky, Role.Palm2, Role.Ring, Role.Palm1, Role.Middle, Role.Index, Role.Thumb2, Role.Thumb1 };
+        // 1. 쿼모도 323~397타일 (320 BPM): 왼 검지를 31ms 만에 다시 눌러(372 → 376타일) Quartz 채터 방지 40ms에 걸려 384타일에서 늘 죽었다
+        {
+            double[] ms = { 0.00, 23.44, 46.88, 54.69, 93.75, 140.63, 148.44, 187.50, 234.38, 242.19, 281.25, 289.06, 328.13, 335.94, 343.75, 515.63, 523.44, 531.25, 609.38, 617.19, 703.13, 703.13, 796.88, 800.78, 804.69, 843.75, 847.66, 851.56, 890.63, 894.53, 898.44, 937.50, 941.41, 945.31, 984.38, 988.28, 992.19, 996.09, 1000.00, 1003.91, 1007.81, 1011.72, 1015.63, 1019.53, 1023.44, 1027.34, 1031.25, 1039.06, 1046.88, 1054.69, 1078.13, 1085.94, 1093.75, 1101.56, 1109.38, 1117.19, 1125.00, 1132.81, 1140.63, 1148.44, 1171.88, 1179.69, 1187.50, 1218.75, 1265.63, 1312.50, 1359.38, 1453.13, 1460.94, 1468.75, 1546.88, 1593.75, 1640.63, 1734.38, 1781.25 };
+            int[] bpm160 = { 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8 };
+            var mid = new HashSet<int> { 20 };
+            var tl = new TileData[ms.Length];
+            for (int i = 0; i < ms.Length; i++) tl[i] = new TileData { EntryTime = ms[i] / 1000, MidSpin = mid.Contains(i), HoldLength = -1, TapsNeeded = 1, Bpm = bpm160[i] * 160, SongBpm = 320 };
+            foreach (int chatter in new[] { 0, 20, 40 })
+                foreach (bool four in new[] { true, false })
+                {
+                    var o = Opt321(four);
+                    if (chatter > 0) o.RepressSec = (chatter + 1) / 1000.0;
+                    var p = Planner.Build(tl, 1.0, false, L, o);
+                    string name = "쿼모도 323~397 " + (four ? "4키기반" : "2키기반") + " 채터 " + chatter;
+                    Validate(p, p.Notes.Count, o, name);
+                    Check(p.ChatterLost == 0, name + ": 채터 방지에 걸릴 누름 " + p.ChatterLost);
+                    Check(p.MinRepressMs >= 40, name + ": 같은 키 재입력 " + p.MinRepressMs.ToString("F1") + "ms");
+                    if (!four) continue;
+                    // 372~377타일 6음은 왼손 한 번 쓸기
+                    var six = p.Notes.Where(n => n.Time > 1.100 && n.Time < 1.144).OrderBy(n => n.Time).ToList();
+                    Check(six.Count == 6 && six.All(n => L.Hand[n.Slot] == L.Hand[six[0].Slot]) && Enumerable.Range(1, 5).All(k => Array.IndexOf(sweep, L.Roles[six[k].Slot]) > Array.IndexOf(sweep, L.Roles[six[k - 1].Slot])),
+                        name + ": 372~377타일은 한 손 밖안 쓸기 " + string.Join(" ", six.Select(n => L.Label[n.Slot])));
+                }
+        }
+        // 2. 12키·16키 쓸기: 엄지2 → 엄지로 누르고, 엄지 → 엄지2 → 검지로 뗀다
+        {
+            var o = Opt321(true);
+            foreach (double bpm in new[] { 100.0, 126.5 })
+            {
+                var beats = new List<double> { 0 };
+                for (int k = 0; k < 64; k++) beats.Add(2 + k / (bpm < 110 ? 48.0 : 64.0));
+                var p = Planner.Build(AtBeats(bpm, beats), 1.0, false, L, o);
+                Validate(p, beats.Count, o, "엄지 차례 " + bpm);
+                var up = new double[p.Notes.Count];
+                foreach (var e in p.Events) if (!e.Down) up[e.Note] = e.Time;
+                int pairs = 0, badDown = 0, badUp = 0, late = 0;
+                for (int i = 1; i < p.Notes.Count; i++)
+                    for (int j = Math.Max(0, i - 3); j < i; j++)
+                    {
+                        Role a = L.Roles[p.Notes[j].Slot], b = L.Roles[p.Notes[i].Slot];
+                        if (L.Hand[p.Notes[j].Slot] != L.Hand[p.Notes[i].Slot] || p.Notes[i].RollId != p.Notes[j].RollId) continue;
+                        if (a == Role.Thumb1 && b == Role.Thumb2) badDown++;
+                        if (a == Role.Thumb2 && b == Role.Thumb1) { pairs++; if (up[i] > up[j] + 1e-9) badUp++; }
+                        if (a == Role.Index && b == Role.Thumb2 && up[i] > up[j] + 1e-9) late++;
+                    }
+                Check(pairs > 2 && badDown == 0, "엄지2 → 엄지 차례: 짝 " + pairs + ", 거꾸로 " + badDown);
+                Check(badUp == 0 && late == 0, "엄지 → 엄지2 → 검지로 뗌: 거꾸로 " + badUp + ", 검지보다 늦음 " + late);
+                Console.WriteLine("  엄지 짝 " + pairs + " · " + string.Join(" ", p.Notes.Skip(1).Take(16).Select(n => L.Label[n.Slot])));
+            }
+        }
+        // 3. 쓸기 안 동타는 밖 → 안, 따로 떨어진 동타는 예전처럼 안 → 밖 (3.0.8 사용자 규칙)
+        {
+            var o = Opt321(true);
+            var beats = new List<double> { 0 };
+            for (int k = 0; k < 8; k++) { beats.Add(2 + k * 4); beats.Add(2 + k * 4 + 0.03); }
+            var p = Planner.Build(AtBeats(230, beats), 1.0, false, L, o);
+            bool inner = true;
+            for (int k = 0; k < 8; k++) inner &= L.Roles[p.Notes[1 + 2 * k].Slot] == Role.Index && L.Roles[p.Notes[2 + 2 * k].Slot] == Role.Middle;
+            Check(inner, "따로 떨어진 2동타는 검 → 중: " + Motions(p, 1, 4));
+        }
+        // 4. Quartz 채터 방지 설정 읽기
+        Check(LimiterFile.QuartzChatterMs("{\n  \"Enabled\": true,\n  \"ThresholdMs\": 40.0\n}", "{\"chatterblocker\": true}") == 40, "Quartz 채터 방지 40ms");
+        Check(LimiterFile.QuartzChatterMs("{\"Enabled\": true, \"ThresholdMs\": 22.5}", "") == 23, "Quartz 채터 방지 22.5 → 23ms");
+        Check(LimiterFile.QuartzChatterMs("{\"Enabled\": false, \"ThresholdMs\": 40.0}", "") == 0, "Quartz 채터 방지 꺼짐");
+        Check(LimiterFile.QuartzChatterMs("{\"Enabled\": true, \"ThresholdMs\": 40.0}", "{\"chatterblocker\": false}") == 0, "Quartz 기능 꺼짐");
+        Check(LimiterFile.QuartzChatterMs("", "") == 0, "Quartz 설정 없음");
     }
 
     // 3.0.24 진단 로그 곡 시계 튐: song(x) = 벽시계 x초에 곡 위치(실제 초), bufSec > 0이면 오디오 버퍼 단위로 끊겨 오른다 (dspTime처럼)
@@ -2583,6 +2656,7 @@ static class Test
         ThreeZeroTwentyTests();
         ThreeZeroTwentyOneTests();
         ThreeZeroTwentyFourTests();
+        ThreeZeroTwentySixTests();
         Console.WriteLine(fails == 0 ? "\nALL OK" : "\n" + fails + " FAILS");
     }
 }

@@ -19,6 +19,8 @@ static class Sim { static void Main(string[] a) {
   Console.WriteLine("설정: " + string.Join(" ", L.Label) + " · 밖안 · " + (st0.Base == 1 ? "4키기반(800)" : "2키기반(1200)") + " · 손속 " + o.LeftBpm + " · 손가락 " + (o.FingerSec * 1000).ToString("F0") + "ms");
   string lp0 = Environment.GetEnvironmentVariable("LIMITER");
   if (!string.IsNullOrEmpty(lp0)) { int cm = LimiterFile.Parse(File.ReadAllText(lp0)).ChatterMs; if (cm > 0) o.RepressSec = (cm + 1) / 1000.0; }  // 게임 안과 같게: 재입력을 채터 임계값보다 넓게
+  // CHATTER=ms: 채터 방지 임계값 (Quartz 등)을 넣어 본다 (3.0.26)
+  int chm; if (int.TryParse(Environment.GetEnvironmentVariable("CHATTER"), out chm) && chm > 0) o.RepressSec = (chm + 1) / 1000.0;
   var sw = System.Diagnostics.Stopwatch.StartNew();
   var p = Planner.Build(tiles, 1.0, false, L, o);
   Console.WriteLine("계획 " + sw.ElapsedMilliseconds + "ms: " + p.Summary);
@@ -68,6 +70,7 @@ static class Sim { static void Main(string[] a) {
   // 3.0.15: 16키로도 손속을 못 지키는 음 (게임에서는 이런 맵은 재생하지 않는다)
   Console.WriteLine("16키 넘음 " + p.BeyondTotal + " (손 속도 초과 " + p.BeyondCap + ", 타격 안 재입력 " + p.BeyondRound + (p.NeedsMoreKeys ? " → 게임에서 재생 안 함" : "") + ") · 회복 절반 안 재입력 " + p.BeyondRepress
     + (p.BeyondFirst >= 0 ? " · 처음: 타일 " + n[p.BeyondFirst].Tile + " " + TimeSpan.FromSeconds(n[p.BeyondFirst].Time).ToString(@"m\:ss\.fff") + " " + n[p.BeyondFirst].Label : ""));
+  if (o.RepressSec > 0) Console.WriteLine("채터 방지에 걸릴 누름 " + p.ChatterLost + (p.ChatterFirst >= 0 ? " · 처음: 타일 " + n[p.ChatterFirst].Tile + " " + n[p.ChatterFirst].Label : ""));
   // 검지부터 안 이어진 손 동작 (3.0.12 사용자 규칙: 중만 · 중약 · 검약 같은 동작이 없어야 함)
   { int gapN = 0; var why = new Dictionary<string, int>();
     foreach (int gi in Planner.GapPresses(p, L, o)) { gapN++;
